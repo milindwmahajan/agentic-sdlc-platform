@@ -73,6 +73,8 @@ not execute them. Repository tree/context size limits still apply.
 ## 2. Start and check
 
 ```sh
+# Optional: set your local default repository in a gitignored root .env file:
+# echo "TICKET_REPOSITORY=owner/repo" >> .env
 uv run python scripts/deploy.py
 uv run python scripts/doctor.py
 ```

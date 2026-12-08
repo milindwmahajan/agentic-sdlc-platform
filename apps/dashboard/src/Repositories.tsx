@@ -1,12 +1,12 @@
 import {Disclosure} from './Disclosure';
 import {Select} from "./Select";
 import React,{useEffect,useState} from 'react';
-import {selectedRepository,selectRepository} from './repository';
+import {defaultRepository,selectedRepository,selectRepository} from './repository';
 type Repo={slug:string;display_name:string;default_branch:string;revision:number;status:string;allowed_paths:string[];protected_paths:string[];stack_adapter:string;test_command:string[];lint_command:string[];merge_mode:string;doctor?:any};
 const blank={slug:'',display_name:'',default_branch:'main',allowed_paths:['src/**','tests/test_*.py','README.md','docs/**'],protected_paths:[],stack_adapter:'python-pytest-ruff',test_command:['pytest','tests'],lint_command:['ruff','check','.'],merge_mode:'manual'};
 async function api(path='',body?:any,method='POST'){const r=await fetch('/v1/repositories'+path,body?{method,headers:{'content-type':'application/json','x-sdlc-client':'local-demo'},body:JSON.stringify(body)}:{});const v=await r.json();if(!r.ok)throw new Error(typeof v.detail==='string'?v.detail:'Invalid repository settings. Use safe paths and supported presets.');return v;}
 export function Repositories({mode="workspace",onManage}:{mode?:"compact"|"workspace";onManage?:()=>void}){const [repos,setRepos]=useState<Repo[]>([]),[draft,setDraft]=useState<any>(blank),[item,setItem]=useState<Repo|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
- async function load(){try{const data=await api();setRepos(Array.isArray(data)?data:[]);if(mode==="workspace")window.dispatchEvent(new Event("sdlc-repositories-updated"));}catch(e){setError(String(e));}}
+ async function load(){try{const data=await api();const list=Array.isArray(data)?data:[];setRepos(list);if(mode==="compact"&&!sessionStorage.getItem('sdlc.repository')&&!list.some(r=>r.slug===defaultRepository)){const readyRepo=list.find(r=>r.status==='ready');if(readyRepo)selectRepository(readyRepo.slug);}if(mode==="workspace")window.dispatchEvent(new Event("sdlc-repositories-updated"));}catch(e){setError(String(e));}}
  useEffect(()=>{void load();const refresh=()=>{void load();};if(mode==="compact")window.addEventListener("sdlc-repositories-updated",refresh);return()=>window.removeEventListener("sdlc-repositories-updated",refresh);},[mode]);
  function choose(r:Repo){setItem(r);setDraft(Object.fromEntries(Object.keys(blank).map(k=>[k,(r as any)[k]])));setError('');}
  async function save(){setBusy(true);setError('');try{const r=await api('',{...draft,...(item?{expected_revision:item.revision}:{})},item?'PUT':'POST');choose(r);await load();}catch(e){setError(String(e));}finally{setBusy(false);}}

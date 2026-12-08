@@ -1,12 +1,31 @@
 # Agentic SDLC Platform v1.0
 
-A local, single-owner workspace for turning approved requirements into verified GitHub pull requests.
-Compatible Python and native Node/TypeScript repositories use isolated development, test-authoring, code-review and security-review roles,
-with durable Temporal orchestration and PostgreSQL state.
+A local, single-owner control plane (**SDLC Studio**) for turning approved product requirements into verified GitHub pull requests.
+Compatible Python (`pytest` + Ruff) and native Node/TypeScript (`node:test`) repositories run through isolated planning, development,
+independent test-authoring, code-review, and security-review roles backed by durable Temporal workflows and PostgreSQL state.
 
-**Human plan approval is required. Merge is manual.** Creating or editing a ticket does not authorize
-paid work. Automatic planning requires explicit intake opt-in, the configured label and deterministic
-readiness checks. All automated verification uses mocked models unless explicitly stated otherwise.
+**Human plan approval is required. Merge is manual.** Creating or editing a ticket never authorizes paid model work.
+Automatic planning requires explicit intake opt-in, the configured label, and deterministic readiness checks.
+
+![SDLC Studio Architecture](docs/diagrams/sdlc-studio-architecture.png)
+
+## Why SDLC Studio?
+
+- **Governed Epics & Queue**: Turn product goals into dependency-ordered stories, run pre-mortem risk reviews, and schedule execution waves without spending tokens until explicitly authorized.
+- **Backlog & GitHub Ticket Intake**: Clarify and approve individual tickets with deterministic readiness gates before handing off to SDLC or publishing to GitHub Issues.
+- **Plan Discussion & Human Approval**: Review generated implementation plans, ask questions, inspect revisions, and approve exact plan digests before code generation starts.
+- **Isolated Sandboxes**: Run candidate tests and linters in non-root Docker containers with no network, no credentials, and no Docker socket access.
+- **Live Delivery Board, Analytics & Quick Switcher**: Track runs from backlog to manual PR merge, inspect cycle time / verification rates / token telemetry, and jump anywhere with `Cmd/Ctrl + K`.
+
+## 3-Step Local Quickstart (Free Simulation Mode)
+
+```sh
+docker compose up --build -d --wait
+```
+
+1. Open **http://127.0.0.1:4180** in your browser.
+2. Follow the built-in **Quick start guide** or click **+ New simulation** to walk through planning, verification, and human gates with zero model charges.
+3. Ready for live GitHub runs? Follow [Quickstart](QUICKSTART.md) and [Repository onboarding](docs/repository-onboarding.md).
 
 ## Start here
 
@@ -20,6 +39,7 @@ readiness checks. All automated verification uses mocked models unless explicitl
 - [v1.0 verification](docs/milestone-8-validation.md): polyglot integration, exact test counts and release boundaries.
 - [Milestone 7 verification](docs/milestone-7-validation.md): current security, audit and deployment evidence.
 - [Earlier release verification](docs/milestone-5-validation.md): exact checks, counts and deployment evidence.
+- [Contributing guide](CONTRIBUTING.md): local dev setup, checks and architectural invariants.
 - [Security policy](SECURITY.md): trust boundaries, credential separation and vulnerability reporting.
 - [MIT License](LICENSE): open-source licensing terms.
 

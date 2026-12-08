@@ -1,4 +1,9 @@
+import { existsSync } from "node:fs";
 import { defineConfig } from "@playwright/test";
+
+const chromePath = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const useSystemChrome = process.platform === "darwin" && existsSync(chromePath);
+
 export default defineConfig({
   testDir: "./tests",
   workers: 1,
@@ -8,11 +13,14 @@ export default defineConfig({
   ],
   use: {
     baseURL: "http://127.0.0.1:4181",
-    launchOptions: {
-      executablePath:
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-      args: ["--no-sandbox"],
-    },
+    ...(useSystemChrome
+      ? {
+          launchOptions: {
+            executablePath: chromePath,
+            args: ["--no-sandbox"],
+          },
+        }
+      : {}),
   },
   webServer: {
     command:
