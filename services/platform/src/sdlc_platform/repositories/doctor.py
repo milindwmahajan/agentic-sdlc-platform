@@ -7,7 +7,8 @@ from urllib.parse import quote
 from ..live.policy import GateError
 from ..live.providers import GitHub
 from ..live.sandbox import image_id, verify
-from ..stacks import MANIFESTS, layout
+from ..live.staging import scoped_path
+from ..stacks import get_adapter, layout
 from . import store
 from .context import scope
 from .models import RepositoryInput
@@ -25,7 +26,7 @@ def run(slug, revision, baseline=True):
     item = store.get(slug)
     if item["revision"] != revision or item["status"] == "disabled":
         raise GateError("Profile changed or disabled; reload before preflight")
-    RepositoryInput.model_validate({k: item[k] for k in RepositoryInput.model_fields})
+    RepositoryInput.model_validate({k: item[k] for k in RepositoryInput.model_fields if k in item})
     report = {
         "ready": False,
         "checked_at": datetime.now(UTC).isoformat(),
@@ -98,11 +99,18 @@ def run(slug, revision, baseline=True):
                     raise GateError(
                         "Required read capability is unavailable. Check repository access and token permissions."
                     )
+                workspace_root = item.get("workspace_root", "")
+                scoped_files = {
+                    rel: content
+                    for p, content in files.items()
+                    if (rel := scoped_path(p, workspace_root)) is not None
+                }
                 try:
-                    layout(files, item["stack_adapter"])
+                    layout(scoped_files, item["stack_adapter"])
                 except ValueError as exc:
                     raise GateError(str(exc)) from None
                 report["checks"].append({"name": "Repository layout and command policy", "status": "passed"})
+                adapter_spec = get_adapter(item["stack_adapter"])
                 execution = {
                     **store.execution(slug),
                     "policy_tree": tree,
@@ -110,8 +118,8 @@ def run(slug, revision, baseline=True):
                     "manifest_hashes": {
                         p: hashlib.sha256(v.encode()).hexdigest()
                         for p, v in files.items()
-                        if p in MANIFESTS[item["stack_adapter"]]
-                        or (item["stack_adapter"] == "node-typescript" and p.endswith("config.json"))
+                        if (rel := scoped_path(p, workspace_root)) is not None
+                        and adapter_spec.is_manifest(rel)
                     },
                     "baseline_tests": 1,
                     "sandbox_image": image_id(),

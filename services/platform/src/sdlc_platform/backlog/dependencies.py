@@ -17,9 +17,7 @@ def validate(c, item):
             raise Conflict("Circular or self dependency is not allowed")
         if key in done:
             return
-        target = items.get(key)
-        if not target:
-            raise Conflict("Dependency must be an existing ticket in this repository")
+        target = items[key]
         visiting.add(key)
         for edge in target["draft"].get("blocked_by", []):
             if edge["item_id"] not in items:

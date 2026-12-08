@@ -66,7 +66,8 @@ class RepositoryInput(BaseModel):
     slug: str
     display_name: str = Field(min_length=1, max_length=120)
     default_branch: str = Field(default="main", min_length=1, max_length=120)
-    stack_adapter: Literal["python-pytest-ruff", "node-typescript"] = "python-pytest-ruff"
+    workspace_root: str = ""
+    stack_adapter: str = "python-pytest-ruff"
     allowed_paths: list[str] = Field(
         default_factory=lambda: ["src/**", "tests/test_*.py", "README.md", "docs/**"],
         min_length=1,
@@ -78,6 +79,21 @@ class RepositoryInput(BaseModel):
     merge_mode: Literal["manual"] = "manual"
 
     _slug = field_validator("slug")(slug)
+
+    @field_validator("workspace_root")
+    @classmethod
+    def valid_workspace_root(cls, value):
+        from ..live.staging import normalize_workspace_root
+
+        return normalize_workspace_root(value)
+
+    @field_validator("stack_adapter")
+    @classmethod
+    def valid_stack(cls, value):
+        from ..stacks import get_adapter
+
+        get_adapter(value)
+        return value
 
     @field_validator("default_branch")
     @classmethod
@@ -98,11 +114,21 @@ class RepositoryInput(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def defaults(cls, values):
-        if isinstance(values, dict) and values.get("stack_adapter") == "node-typescript":
-            values = dict(values)
-            values.setdefault("test_command", ["node", "--test"])
-            values.setdefault("lint_command", ["node", "--check"])
-            values.setdefault("allowed_paths", ["src/**", "tests/**", "README.md", "docs/**"])
+        if isinstance(values, dict):
+            from ..live.staging import normalize_workspace_root, unscoped_path
+            from ..stacks import PYTHON, STACK_REGISTRY
+
+            stack_id = values.get("stack_adapter") or PYTHON
+            root = normalize_workspace_root(str(values.get("workspace_root") or ""))
+            if stack_id in STACK_REGISTRY:
+                spec = STACK_REGISTRY[stack_id]
+                if stack_id != PYTHON or root:
+                    values = dict(values)
+                    if stack_id != PYTHON:
+                        values.setdefault("test_command", list(spec.default_test_command))
+                        values.setdefault("lint_command", list(spec.default_lint_command))
+                    if "allowed_paths" not in values or values["allowed_paths"] is None:
+                        values["allowed_paths"] = [unscoped_path(p, root) for p in spec.default_allowed_paths]
         return values
 
     @model_validator(mode="after")
@@ -126,6 +152,7 @@ def matches(path, patterns):
 
 def allowed(path, profile):
     from ..live.policy import safe_path
+    from ..stacks import adapter, get_adapter
 
     name = PurePosixPath(path).name.lower()
     if (
@@ -134,6 +161,7 @@ def allowed(path, profile):
         or name.endswith((".pem", ".key", ".p12"))
     ):
         return False
-    return not matches(path, [*PROTECTED, *profile.get("protected_paths", [])]) and matches(
+    stack_protected = list(get_adapter(adapter(profile)).protected_paths)
+    return not matches(path, [*PROTECTED, *stack_protected, *profile.get("protected_paths", [])]) and matches(
         path, profile["allowed_paths"]
     )

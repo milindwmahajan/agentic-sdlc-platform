@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from ..stacks import NODE, adapter, guidance, is_test
+from ..stacks import PYTHON, adapter, get_adapter, is_test
 from . import diagnostics, prompts, tracing
 from .acceptance_contract import validate_title_examples
 from .baseline import enforce_baseline_evidence
@@ -151,8 +151,9 @@ def model_context(context: dict, files: dict | None = None):
     }
     if context.get("recovery"):
         payload["recovery"] = context["recovery"]
-    payload["stack_guidance"] = guidance(context.get("profile", {}))
-    if adapter(context.get("profile", {})) == NODE:
+    stack_spec = get_adapter(adapter(context.get("profile", {})))
+    payload["stack_guidance"] = stack_spec.format_guidance(context.get("profile", {}))
+    if not stack_spec.include_python_state_guidance:
         payload.pop("state_and_unicode_guidance", None)
     payload["task_contract"] = contract_for(context)
     if contract_for(context) != CREATE_TASK:
@@ -247,9 +248,10 @@ def live_prepare(request: dict) -> dict:
             mode="live",
             metadata={"base_sha": base["sha"], "stack_adapter": adapter(profile())},
         )
+    stack_spec = get_adapter(adapter(context["profile"]))
     context["task_contract"] = (
-        "node-feature-v1"
-        if adapter(context["profile"]) == NODE
+        stack_spec.default_task_contract
+        if stack_spec.id != PYTHON
         else select_contract(context["criteria"], context["profile"].get("repository"))
     )
     value, usage = Model().complete(
@@ -324,7 +326,9 @@ def live_implement(context: dict) -> dict:
     )
     try:
         files = apply_changes(context["files"], Changes.model_validate(value), "implementer")
-        if not any(is_test(p, adapter(context["profile"])) and p not in context["files"] for p in files):
+        stack_id = adapter(context["profile"])
+        ws_root = context["profile"].get("workspace_root", "")
+        if not any(is_test(p, stack_id, ws_root) and p not in context["files"] for p in files):
             raise GateError("Implementation must include new unit tests")
     except (ValidationError, GateError) as exc:
         diagnostics.failure(exc)
@@ -471,11 +475,13 @@ def live_repair(request: dict) -> dict:
     with GitHub() as gh:
         gh.fresh(context)
     feedback = repair_feedback(request["failures"], request["files"])
+    stack_spec = get_adapter(adapter(context["profile"]))
+    repair_instruction = prompts.get_prompt(stack_spec.repair_prompt_key).instructions
+    if stack_spec.append_guidance_to_repair:
+        repair_instruction += stack_spec.format_guidance(context["profile"])
     value, usage = Model().complete(
         "implementer",
-        prompts.get_prompt("repair_python").instructions
-        if adapter(context["profile"]) != NODE
-        else (prompts.get_prompt("repair_node").instructions + guidance(context["profile"])),
+        repair_instruction,
         {
             **model_context(context, request["files"]),
             "failures": feedback,
@@ -489,11 +495,16 @@ def live_repair(request: dict) -> dict:
         validate_repair(changes, len(feedback))
         protected = set(context["files"]) | set(request["protected_tests"])
         for change in changes.files:
-            suppressions = r"(?m)(?:#|//).*?(?:noqa|ruff:|type:\s*ignore|@ts-ignore|@ts-nocheck|@ts-expect-error|eslint-disable)"
+            suppressions = stack_spec.suppression_pattern
             previous = set(re.findall(suppressions, request["files"].get(change.path, "")))
             if set(re.findall(suppressions, change.content)) - previous:
                 raise GateError("Repair cannot add lint or type-check suppressions")
-            if is_test(change.path, adapter(context["profile"])) and change.path in protected:
+            if (
+                is_test(
+                    change.path, adapter(context["profile"]), context["profile"].get("workspace_root", "")
+                )
+                and change.path in protected
+            ):
                 raise GateError("Repair cannot modify baseline or independent tests")
         # Validate paths and protected source/config boundaries against the original baseline,
         # then overlay only validated replacements on the complete current candidate.
@@ -515,8 +526,9 @@ def live_repair(request: dict) -> dict:
 @guarded
 def live_test_repair(request: dict) -> dict:
     context = request["context"]
-    if adapter(context["profile"]) == NODE:
-        raise GateError("Node acceptance tests are immutable; correct the ticket in a newly reviewed run")
+    stack_spec = get_adapter(adapter(context["profile"]))
+    if not stack_spec.allow_test_repair:
+        raise GateError(stack_spec.test_repair_disabled_message)
     if context["profile"] != profile() or context["image"] != image_id():
         raise GateError("Execution policy or image changed; approve a new run")
     allowed = set(request["protected_tests"]) - set(context["files"])

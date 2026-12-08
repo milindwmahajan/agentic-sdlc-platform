@@ -29,8 +29,11 @@ def select_contract(criteria, repository=None):
 
 def contract_for(context):
     # Histories written before contracts were explicit retain their original checks.
+    from ..stacks import STACK_REGISTRY
+
     value = context.get("task_contract", CREATE_TASK)
-    if value not in (CREATE_TASK, GENERIC, NODE_GENERIC):
+    allowed_contracts = {CREATE_TASK, *(spec.default_task_contract for spec in STACK_REGISTRY.values())}
+    if value not in allowed_contracts:
         raise GateError("Unknown task verification contract; start a new approved run")
     return value
 

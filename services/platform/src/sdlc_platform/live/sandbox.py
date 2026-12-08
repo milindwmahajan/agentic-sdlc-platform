@@ -7,10 +7,10 @@ import selectors
 import subprocess
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
-from ..stacks import NODE, adapter, commands, is_test
+from ..stacks import PYTHON, adapter, commands, get_adapter, is_test
 from . import diagnostics, tracing
 from .policy import GateError, profile, safe_path
 
@@ -28,9 +28,8 @@ def docker(*args, timeout=30, check=True):
 
 
 def image_id() -> str:
-    image = profile().get("sandbox_image") or os.environ.get(
-        "LIVE_NODE_SANDBOX_IMAGE" if adapter(profile()) == NODE else "LIVE_SANDBOX_IMAGE", ""
-    )
+    spec = get_adapter(adapter(profile()))
+    image = profile().get("sandbox_image") or os.environ.get(spec.image_env_var, "")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise GateError(
             "Configure the immutable stack-specific sandbox image ID after building its trusted image"
@@ -41,11 +40,12 @@ def image_id() -> str:
 
 def execute(name: str) -> tuple[int, bytes]:
     """Bound output as it arrives, including output from hostile source code."""
+    timeout_s = get_adapter(adapter(profile())).resource_profile.timeout_s
     process = subprocess.Popen(
         ["docker", "start", "--attach", name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
     output = bytearray()
-    deadline = time.monotonic() + 300
+    deadline = time.monotonic() + timeout_s
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
@@ -88,37 +88,69 @@ class CodeCheckError(GateError):
 def regression_files(files, baseline):
     # Existing tests may load repository-relative README, fixtures and configuration.
     # Preserve their paths, but exercise the candidate's source/docs, not old source.
+    current_profile = profile()
+    stack_id = adapter(current_profile)
+    ws_root = current_profile.get("workspace_root", "")
     return {
-        **{p: c for p, c in files.items() if not (p.startswith("tests/") or is_test(p, adapter(profile())))},
-        **{p: c for p, c in baseline.items() if p.startswith("tests/") or is_test(p, adapter(profile()))},
+        **{p: c for p, c in files.items() if not (p.startswith("tests/") or is_test(p, stack_id, ws_root))},
+        **{p: c for p, c in baseline.items() if p.startswith("tests/") or is_test(p, stack_id, ws_root)},
     }
 
 
-def verify(files: dict[str, str], baseline: dict[str, str], candidate: str, *, normalize=False):
+def verify(
+    files: dict[str, str],
+    baseline: dict[str, str],
+    candidate: str,
+    *,
+    normalize: bool = False,
+    base_tarball: bytes | None = None,
+):
     from ..operations import require_disk
+    from .staging import stage_workspace, unscoped_path
 
     require_disk()
     image = image_id()
+    spec = get_adapter(adapter(profile()))
+    limits = spec.resource_profile
+    workspace_root = profile().get("workspace_root", "")
     name = "sdlc-test-" + str(uuid4())
     staged_image = None
     with tempfile.TemporaryDirectory(prefix="sdlc-sandbox-") as tmp:
         root = Path(tmp)
-        write_files(root / "input", files)
-        write_files(
-            root / "regression",
-            regression_files(files, baseline),
-        )
+        if base_tarball is not None or workspace_root:
+            stage_workspace(
+                root / "input",
+                files=files,
+                baseline=baseline,
+                base_tarball=base_tarball,
+                workspace_root=workspace_root,
+                regression=False,
+                is_test_fn=spec.is_test,
+            )
+            stage_workspace(
+                root / "regression",
+                files=files,
+                baseline=baseline,
+                base_tarball=base_tarball,
+                workspace_root=workspace_root,
+                regression=True,
+                is_test_fn=spec.is_test,
+            )
+        else:
+            write_files(root / "input", files)
+            write_files(
+                root / "regression",
+                regression_files(files, baseline),
+            )
         try:
             # Copy into a STOPPED transfer container, then seal its filesystem into an
             # ephemeral image. No host mounts and no generated Dockerfile are needed.
             docker("create", "--name", name, "--label", "sdlc.sandbox=true", "--network", "none", image)
             docker("cp", str(root / "input"), name + ":/input")
             docker("cp", str(root / "regression"), name + ":/regression")
-            if profile().get("registry_revision") or adapter(profile()) == NODE:
-                stack = adapter(profile())
-                test = profile().get(
-                    "test_command", ["node", "--test"] if stack == NODE else ["pytest", "tests"]
-                )
+            if profile().get("registry_revision") or spec.id != PYTHON:
+                stack = spec.id
+                test = profile().get("test_command", list(spec.default_test_command))
                 command = profile()["lint_command"]
                 commands(stack, test, command)
                 (root / "policy.json").write_text(json.dumps({"lint_command": command, "test_command": test}))
@@ -141,17 +173,17 @@ def verify(files: dict[str, str], baseline: dict[str, str], candidate: str, *, n
                 "--security-opt",
                 "no-new-privileges",
                 "--pids-limit",
-                "128",
+                str(limits.pids_limit),
                 "--memory",
-                "512m",
+                limits.memory,
                 "--cpus",
-                "1",
+                limits.cpus,
                 "--ulimit",
-                "fsize=16777216:16777216",
+                f"fsize={limits.fsize_limit}:{limits.fsize_limit}",
                 "--log-driver",
                 "none",
                 "--tmpfs",
-                "/tmp:rw,nosuid,nodev,size=128m,mode=1777",
+                f"/tmp:rw,nosuid,nodev,size={limits.tmpfs_size},mode=1777",
                 staged_image,
                 *(["format"] if normalize else []),
             )
@@ -162,7 +194,7 @@ def verify(files: dict[str, str], baseline: dict[str, str], candidate: str, *, n
             with tracing.sandbox_span(
                 "format" if normalize else "verify",
                 len(files),
-                stack_adapter=adapter(profile()),
+                stack_adapter=spec.id,
             ) as span:
                 code, output = execute(name)
                 duration = diagnostics.elapsed(started)
@@ -184,7 +216,12 @@ def verify(files: dict[str, str], baseline: dict[str, str], candidate: str, *, n
             if normalize:
                 if not isinstance(evidence.get("files"), dict):
                     raise GateError("Formatter returned invalid files")
-                normalized = evidence["files"]
+                raw_normalized = evidence["files"]
+                normalized = (
+                    {unscoped_path(k, workspace_root): v for k, v in raw_normalized.items()}
+                    if workspace_root
+                    else raw_normalized
+                )
                 if (
                     normalized.keys() != files.keys()
                     or not all(isinstance(c, str) for c in normalized.values())
@@ -192,7 +229,8 @@ def verify(files: dict[str, str], baseline: dict[str, str], candidate: str, *, n
                     or any(
                         normalized[p] != c
                         for p, c in files.items()
-                        if not p.endswith(".py") or (p.startswith("tests/") and p in baseline)
+                        if PurePosixPath(p).suffix not in spec.normalizable_suffixes
+                        or ((p.startswith("tests/") or spec.is_test(p, workspace_root)) and p in baseline)
                     )
                 ):
                     raise GateError("Formatter changed protected files")
@@ -202,6 +240,8 @@ def verify(files: dict[str, str], baseline: dict[str, str], candidate: str, *, n
                         raise GateError("Formatter failed without actionable diagnostics")
                     safe_issues = []
                     for item in issues[:40]:
+                        if isinstance(item, dict) and isinstance(item.get("path"), str) and workspace_root:
+                            item = {**item, "path": unscoped_path(item["path"], workspace_root)}
                         if (
                             not isinstance(item, dict)
                             or item.get("path") not in files

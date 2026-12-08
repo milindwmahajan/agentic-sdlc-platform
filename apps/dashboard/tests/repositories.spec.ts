@@ -57,3 +57,28 @@ test('Node onboarding selects bounded commands and distinguishes type checking',
  await page.getByRole('button',{name:'Run Preflight Check'}).click();
  await expect(page.getByText('Node service · ready · v2',{exact:true})).toBeVisible();
 });
+test('Enterprise .NET and Angular monorepo onboarding configures scoped presets',async({page})=>{
+ await fixture(page);
+ await page.getByText('Advanced path permissions').click();
+ await page.getByLabel('Repository workspace subdirectory').fill('backend');
+ await page.getByLabel('Repository execution stack').selectOption('dotnet-xunit');
+ await expect(page.getByText(/dotnet test --no-build/)).toBeVisible();
+ await page.getByLabel('.NET 8/9 · xUnit verification preset').selectOption('dotnet-format');
+ await page.getByLabel('GitHub repository slug').fill('org/fullstack-app');
+ await page.getByLabel('Repository display name').fill('Billing Backend');
+ const saved=page.waitForRequest(r=>r.url().endsWith('/v1/repositories')&&r.method()==='POST');
+ await page.getByRole('button',{name:'Save repository draft'}).click();
+ const req=await saved;
+ expect(req.postDataJSON()).toMatchObject({
+  slug:'org/fullstack-app',
+  workspace_root:'backend',
+  stack_adapter:'dotnet-xunit',
+  test_command:['dotnet','test','--no-build'],
+  lint_command:['dotnet','format','--verify-no-changes','--no-restore'],
+  allowed_paths:['backend/src/**','backend/tests/**','backend/README.md','backend/docs/**']
+ });
+ await expect(page.getByText('Billing Backend · draft · v1',{exact:true})).toBeVisible();
+ await page.getByLabel('Repository execution stack').selectOption('angular-vitest');
+ await expect(page.getByText(/vitest run or jest --ci/)).toBeVisible();
+ await expect(page.getByLabel('Repository execution stack').locator('option')).toHaveCount(5);
+});

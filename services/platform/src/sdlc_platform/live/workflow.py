@@ -418,7 +418,8 @@ class LiveWorkflow:
             independent_tests = [
                 p
                 for p in tested["files"]
-                if is_test(p, adapter(context["profile"])) and p not in implemented["files"]
+                if is_test(p, adapter(context["profile"]), context["profile"].get("workspace_root", ""))
+                and p not in implemented["files"]
             ]
             await self.step(
                 "verifying",

@@ -10,7 +10,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from ..stacks import NODE, SOURCE_SUFFIXES, adapter, is_test
+from ..stacks import SOURCE_SUFFIXES, adapter, get_adapter, is_test
 
 
 class GateError(ValueError):
@@ -196,12 +196,10 @@ def verify_evidence(evidence: list[dict], candidate: str) -> bool:
 
 def new_tests_collected(files: dict, baseline: dict, evidence: list[dict]) -> bool:
     unit = next((e for e in evidence if e["kind"] == "unit_tests"), {})
-    if adapter(profile()) == NODE:
-        new_tests = {p for p in files if is_test(p, NODE) and p not in baseline}
-        return bool(new_tests) and new_tests <= set(unit.get("test_modules", []))
-    new_tests = {PurePosixPath(p).stem for p in files if p.startswith("tests/") and p not in baseline}
-    collected = {part for module in unit.get("test_modules", []) for part in module.split(".")}
-    return bool(new_tests) and new_tests <= collected
+    current_profile = profile()
+    return get_adapter(adapter(current_profile)).new_tests_collected(
+        files, baseline, unit, workspace_root=current_profile.get("workspace_root", "")
+    )
 
 
 def acceptance_repair_failures(failures, protected_tests):

@@ -52,15 +52,21 @@ def readiness():
             raise GateError("Configure a provider key for at least one approved model")
         image_id()
         from ..repositories.context import scope
+        from ..stacks import PYTHON, list_adapters
 
-        stack_runtimes = {"python-pytest-ruff": "ok", "node-typescript": "not_configured"}
-        if os.environ.get("LIVE_NODE_SANDBOX_IMAGE"):
-            try:
-                with scope({"stack_adapter": "node-typescript"}):
-                    image_id()
-                stack_runtimes["node-typescript"] = "ok"
-            except GateError:
-                stack_runtimes["node-typescript"] = "unavailable"
+        stack_runtimes: dict[str, str] = {}
+        for spec in list_adapters():
+            if spec.id == PYTHON:
+                stack_runtimes[spec.id] = "ok"
+            elif os.environ.get(spec.image_env_var):
+                try:
+                    with scope({"stack_adapter": spec.id}):
+                        image_id()
+                    stack_runtimes[spec.id] = "ok"
+                except GateError:
+                    stack_runtimes[spec.id] = "unavailable"
+            else:
+                stack_runtimes[spec.id] = "not_configured"
         from ..operations import disk
 
         runtime_disk = disk()

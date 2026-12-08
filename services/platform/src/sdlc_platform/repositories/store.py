@@ -74,11 +74,13 @@ def execution(slug, ready=False):
         "max_repairs": 2,
         "baseline_mode": "latest_validated",
     }
+    stack = item.get("stack_adapter", "python-pytest-ruff")
     return {
         **base,
         "repository": item["slug"],
-        "stack_adapter": item.get("stack_adapter", "python-pytest-ruff"),
-        "id": "node-typescript" if item.get("stack_adapter") == "node-typescript" else base["id"],
+        "workspace_root": item.get("workspace_root", ""),
+        "stack_adapter": stack,
+        "id": base["id"] if stack == "python-pytest-ruff" else stack,
         "branch": item["default_branch"],
         "registry_revision": item["revision"],
         "registry_status": item["status"],

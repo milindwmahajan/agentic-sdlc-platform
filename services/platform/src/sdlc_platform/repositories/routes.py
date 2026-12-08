@@ -1,9 +1,12 @@
 import asyncio
+import os
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..live.policy import GateError
+from ..stacks import public_catalog
+from ..storage import runner_health
 from ..tickets.routes import broker
 from . import store
 from .models import RepositoryInput
@@ -31,6 +34,17 @@ async def safe(fn, *args):
 @router.get("")
 async def listing():
     return await asyncio.to_thread(store.listing)
+
+
+@router.get("/stacks")
+async def stacks():
+    def _load():
+        runtimes = {}
+        if os.environ.get("DATABASE_URL"):
+            runtimes = runner_health().get("stack_runtimes") or {}
+        return public_catalog(runtimes)
+
+    return await asyncio.to_thread(_load)
 
 
 @router.post("", status_code=201)

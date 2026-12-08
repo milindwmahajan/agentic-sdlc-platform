@@ -79,16 +79,28 @@ class GitHub:
         return {"sha": commit["sha"], "tree": commit["tree"]["sha"]}
 
     def files(self, tree_sha: str) -> dict[str, str]:
+        from ..stacks import adapter, get_adapter
+        from .staging import MAX_STAGE_FILES, is_excluded, scoped_path
+
+        spec = get_adapter(adapter(profile()))
+        workspace_root = profile().get("workspace_root", "")
         tree = self.call("GET", f"git/trees/{tree_sha}?recursive=1")
-        if tree.get("truncated") or len(tree["tree"]) > 150:
+        limit = MAX_STAGE_FILES if workspace_root else 150
+        if tree.get("truncated") or len(tree["tree"]) > limit:
             raise GateError("Repository exceeds pilot tree size limit")
         result = {}
         for entry in tree["tree"]:
             path = entry["path"]
+            if is_excluded(path):
+                continue
+            rel_path = scoped_path(path, workspace_root)
+            if rel_path is None:
+                continue
             selected = (
-                path.startswith(("src/", "tests/", "docs/", "adr/", "specs/"))
-                or path.split("/")[-1].startswith("README")
-            ) or path in {
+                rel_path.startswith(("src/", "tests/", "docs/", "adr/", "specs/"))
+                or rel_path.split("/")[-1].startswith("README")
+                or spec.is_manifest(rel_path)
+            ) or rel_path in {
                 "README.md",
                 "compose.yaml",
                 "Dockerfile",
@@ -101,7 +113,7 @@ class GitHub:
                 selected = (
                     selected
                     or allowed(path, profile())
-                    or path
+                    or rel_path
                     in {
                         "poetry.lock",
                         "requirements.txt",
@@ -127,6 +139,22 @@ class GitHub:
         if sum(len(v.encode()) for v in result.values()) > 240000:
             raise GateError("Repository exceeds pilot context size")
         return result
+
+    def archive(self, sha: str) -> bytes:
+        from .staging import MAX_STAGE_BYTES
+
+        response = self.client.get(f"/repos/{self.repo}/tarball/{sha}")
+        if response.is_redirect:
+            location = response.headers.get("location", "")
+            if not location.startswith("https://codeload.github.com/"):
+                raise GateError("GitHub tarball redirect target disallowed")
+            with httpx.Client(timeout=60, follow_redirects=False) as codeload:
+                response = codeload.get(location)
+        if response.is_error or response.is_redirect:
+            raise GateError(f"GitHub tarball download failed (HTTP {response.status_code})")
+        if len(response.content) > MAX_STAGE_BYTES:
+            raise GateError("Repository tarball archive exceeds staging limit")
+        return response.content
 
     def fresh(self, context: dict, *, recovery_candidate=None):
         if context.get("recovery"):

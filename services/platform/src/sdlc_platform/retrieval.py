@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 
 from .domain import digest
 from .live.policy import GateError, safe_path
+from .stacks import all_indexable_suffixes, extract_lexical_symbols
 from .storage import connection
 
 DIMENSIONS = 128
@@ -45,37 +46,19 @@ def migrate(conn):
 
 def chunks(files):
     result = []
+    indexable = all_indexable_suffixes()
     for path, content in sorted(files.items()):
         if not safe_path(path):
             raise GateError("Unsafe context path")
         suffix = PurePosixPath(path).suffix
-        if suffix not in {
-            ".py",
-            ".md",
-            ".rst",
-            ".txt",
-            ".ts",
-            ".tsx",
-            ".js",
-            ".mjs",
-            ".cjs",
-            ".mts",
-            ".cts",
-        } and not PurePosixPath(path).name.startswith("README"):
+        if suffix not in indexable and not PurePosixPath(path).name.startswith("README"):
             continue
         fingerprint = digest(content)
         lines = content.splitlines()
         for start in range(0, len(lines), 60):
             result.append((path, "", start + 1, "\n".join(lines[start : start + 60])[:12000], fingerprint))
-        if suffix in {".ts", ".tsx", ".js", ".mjs", ".cjs", ".mts", ".cts"}:
-            # Lexical export summaries are navigation hints, not a semantic TypeScript AST.
-            pattern = r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class|interface|type|const|let|enum)\s+([A-Za-z_$][\w$]*)"
-            for line, text in enumerate(lines, 1):
-                match = re.match(pattern, text)
-                if match:
-                    result.append(
-                        (path, match[1], line, "\n".join(lines[line - 1 : line + 19])[:12000], fingerprint)
-                    )
+        for symbol_name, symbol_line, summary in extract_lexical_symbols(path, lines):
+            result.append((path, symbol_name, symbol_line, summary, fingerprint))
         if suffix == ".py":
             try:
                 tree = ast.parse(content)

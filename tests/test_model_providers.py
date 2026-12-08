@@ -275,3 +275,87 @@ def test_probe_activities_require_confirmation_for_paid_call(monkeypatch: pytest
     assert smoke["ok"] is True
     assert smoke["model"] == "claude-sonnet-4-6"
     assert smoke["usage"] == {"total_tokens": 11}
+
+
+def test_url_policy_probe_and_workflow_edge_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from sdlc_platform.live import model_probe
+
+    # url_policy remaining defensive branches
+    for bad in (123, " ", "https://", "https://example.com/" + "a" * 260):
+        with pytest.raises(GateError):
+            validate_endpoint_url(bad)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: (_ for _ in ()).throw(OSError("nx")))
+    with pytest.raises(GateError, match="could not be resolved"):
+        assert_safe_resolved_host("https://missing.example/v1")
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [])
+    with pytest.raises(GateError, match="no network addresses"):
+        assert_safe_resolved_host("https://empty.example/v1")
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("not-an-ip", 443))])
+    with pytest.raises(GateError, match="invalid IP"):
+        assert_safe_resolved_host("https://badip.example/v1")
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 80))])
+    with pytest.raises(GateError, match="loopback or Docker host"):
+        assert_safe_resolved_host("http://127.0.0.1:11434/v1")
+
+    # probe_activities branches: unsupported provider, missing model, check success, provider error, smoke invalid/fail
+    assert probe_activities.live_probe_provider({"provider": "unknown"})["ok"] is False
+    monkeypatch.setenv("LIVE_OPENAI_API_KEY", "sk-" + "p" * 20)
+    assert (
+        probe_activities.live_probe_provider({"action": "check", "provider": "openai", "model": ""})["ok"]
+        is False
+    )
+
+    monkeypatch.setattr(
+        probe_activities.PROVIDERS["openai"], "check_access", lambda m, k, base_url=None: None
+    )
+    checked = probe_activities.live_probe_provider(
+        {"action": "check", "provider": "openai", "model": "gpt-4.1"}
+    )
+    assert checked["ok"] is True
+
+    def raise_gate(*a, **kw):
+        raise GateError("denied")
+
+    monkeypatch.setattr(probe_activities.PROVIDERS["openai"], "check_access", raise_gate)
+    assert (
+        probe_activities.live_probe_provider({"action": "check", "provider": "openai", "model": "gpt-4.1"})[
+            "error"
+        ]
+        == "denied"
+    )
+
+    assert (
+        probe_activities.live_probe_model_json({"confirmed": True, "provider": "unknown", "model": "x"})["ok"]
+        is False
+    )
+
+    def raise_key_error(req, key):
+        raise ValueError("bad json")
+
+    monkeypatch.setattr(probe_activities.PROVIDERS["openai"], "generate", raise_key_error)
+    assert probe_activities.live_probe_model_json(
+        {"confirmed": True, "provider": "openai", "model": "gpt-4.1"}
+    ) == {
+        "ok": False,
+        "error": "Model failed JSON compatibility check",
+    }
+
+    # ModelProbeWorkflow routing directly
+    seen_activities: list[str] = []
+
+    async def fake_execute_activity(name, req, **kw):
+        seen_activities.append(name)
+        return {"ok": True, "activity": name}
+
+    monkeypatch.setattr(model_probe.workflow, "execute_activity", fake_execute_activity)
+    r1 = asyncio.run(model_probe.ModelProbeWorkflow().run({"action": "discover", "provider": "openai"}))
+    r2 = asyncio.run(model_probe.ModelProbeWorkflow().run({"action": "json_smoke", "provider": "openai"}))
+    assert r1["activity"] == "live_probe_provider"
+    assert r2["activity"] == "live_probe_model_json"
+    assert seen_activities == ["live_probe_provider", "live_probe_model_json"]
