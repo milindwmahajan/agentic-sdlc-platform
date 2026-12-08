@@ -1,10 +1,9 @@
 # Agentic SDLC Platform v1.0
 
 A local, single-owner control plane (**SDLC Studio**) for turning approved product requirements into verified GitHub pull requests.
-Compatible Python (`pytest` + Ruff) and native Node/TypeScript (`node:test`) repositories run through isolated planning, development,
-independent test-authoring, code-review, and security-review roles backed by durable Temporal workflows and PostgreSQL state.
+Compatible **Python** (`pytest` + Ruff), **Node/TypeScript** (`node:test`, `node --check` / `tsc --noEmit`), and opt-in offline enterprise stacks (**`.NET 8/9` xUnit**, **`Java 21` Maven + JUnit 5**, and **Angular** `ngc` + Vitest/Jest, including monorepo `workspace_root` scoping) run through isolated planning, development, independent test-authoring, code-review, and security-review roles backed by durable Temporal workflows and PostgreSQL state.
 
-**Human plan approval is required. Merge is manual.** Creating or editing a ticket never authorizes paid model work.
+**Human plan approval is required by default (`manual`), with opt-in `auto_when_clear` policy for zero-question plans. Merge is always manual.** Creating or editing a ticket never authorizes paid model work.
 Automatic planning requires explicit intake opt-in, the configured label, and deterministic readiness checks.
 
 ![SDLC Studio Architecture](docs/diagrams/sdlc-studio-architecture.png)
@@ -13,10 +12,11 @@ Automatic planning requires explicit intake opt-in, the configured label, and de
 
 - **Governed Epics & Queue**: Turn product goals into dependency-ordered stories, run pre-mortem risk reviews, and schedule execution waves without spending tokens until explicitly authorized.
 - **Backlog & GitHub Ticket Intake**: Clarify and approve individual tickets with deterministic readiness gates before handing off to SDLC or publishing to GitHub Issues.
-- **Plan Discussion & Human Approval**: Review generated implementation plans, ask questions, inspect revisions, and approve exact plan digests before code generation starts.
-- **Isolated Sandboxes**: Run candidate tests and linters in non-root Docker containers with no network, no credentials, and no Docker socket access.
+- **Plan Discussion & Configurable Approval Gates**: Review generated implementation plans, ask questions, inspect revisions, and approve exact plan digests before code generation starts—defaulting to `manual` approval with an opt-in `auto_when_clear` policy when the planner raises zero blocking questions.
+- **Isolated Multi-Stack Sandboxes**: Run candidate tests and linters in non-root Docker containers with no network, no credentials, and no Docker socket access across Python, Node/TypeScript, `.NET 8/9`, `Java 21 + Maven`, and `Angular` (with monorepo `workspace_root` scoping).
 - **Multi-Provider Model Control**: Configure OpenAI, Anthropic (Claude), Google Gemini, or OpenAI-compatible endpoints (Ollama, OpenRouter, vLLM, Groq) per agent role; discover/register custom models in **Model configuration** and add or update keys anytime with `uv run python scripts/configure_models.py` without restarting containers or exposing keys to the browser or API.
-- **Live Delivery Board, Analytics & Quick Switcher**: Track runs from backlog to manual PR merge, inspect cycle time / verification rates / token telemetry, and jump anywhere with `Cmd/Ctrl + K`.
+- **Observability, Evals & Quality Gates**: Evaluates prompts through a deterministic offline eval harness (`scripts/run_evals.py`), emits scrubbed LangSmith hierarchical traces + outcome feedback signals ([observability guide](docs/langsmith-observability-and-evals.md), [eval roadmap](docs/eval-roadmap.md)), enforces 100% Python statement coverage (`--cov-fail-under=100`), Playwright desktop/mobile + WCAG AA contrast tests, and automated secret auditing (`scripts/audit_secrets.py`).
+- **Live Delivery Board, Analytics & Quick Switcher**: Track runs from backlog to manual PR merge with color-coded semantic sticky-note cards, inspect cycle time / verification rates / token telemetry, and jump anywhere with `Cmd/Ctrl + K`.
 
 ## 3-Step Local Quickstart (Free Simulation Mode)
 
@@ -33,7 +33,9 @@ docker compose up --build -d --wait
 - [Quickstart](QUICKSTART.md): prerequisites, local setup and the complete user journey.
 - [Architecture](ARCHITECTURE.md): implemented components, trust boundaries and roadmap.
 - [Product workflow](docs/product-workflow.md): approval, intake, execution and recovery behavior.
-- [Repository onboarding](docs/repository-onboarding.md): supported Python/Node runtimes and Repo Doctor.
+- [Repository onboarding](docs/repository-onboarding.md): supported Python, Node/TypeScript, .NET, Java, Angular runtimes and Repo Doctor.
+- [Enterprise stacks roadmap](docs/enterprise-stacks-roadmap.md): stack adapters, monorepo scoping, and conformance contracts.
+- [LangSmith observability and evals](docs/langsmith-observability-and-evals.md): scrubbed tracing, online feedback, and offline eval suites (plus [eval roadmap](docs/eval-roadmap.md)).
 - [Operations and retrieval](docs/operations-and-context.md): context provenance, health and recovery.
 - [Dashboard design system](docs/milestone-6-design-system.md): navigation, light/dark themes and visual validation.
 - [Operator governance](ARCHITECTURE.md#operator-authentication-and-audit-exports-milestone-7): optional token sessions, actor attribution and verifiable evidence exports.
@@ -69,11 +71,8 @@ See the release report for all Temporal, database and sandbox integration comman
 
 ## Scope
 
-This is a tested local product, not an internet-facing multi-tenant service. It supports GitHub Python and native `node:test` repositories
-compatible with their provisioned offline dependency images. Node syntax checking and optional `tsc --noEmit`
-are distinct presets. Vitest/Jest, Next.js builds, JSX/TSX execution and arbitrary npm scripts are not supported. It does not guarantee defect-free
-code. Multi-tenant authentication, Kubernetes, live Jira/Linear outbound writes, arbitrary dependency
-installation, and .NET/Java execution remain future work. Do not expose the local gateway publicly.
+This is a tested single-owner control plane, not an internet-facing multi-tenant SaaS. It supports GitHub Python, Node/TypeScript, and opt-in offline `.NET 8/9`, `Java 21 + Maven`, and `Angular` repositories (plus monorepo `workspace_root` scoping) compatible with their provisioned offline dependency images (`docs/enterprise-stacks-roadmap.md`).
+It does not guarantee defect-free code. Multi-tenant RBAC/OIDC SSO, Kubernetes deployment, live Jira/Linear outbound writes, and arbitrary runtime dependency installation remain future work. Do not expose the local gateway publicly without HTTPS and operator authentication (`SDLC_AUTH_MODE=token`).
 
 The privileged broker controls Docker; generated code runs without network, credentials or the Docker
 socket in disposable non-root containers. Read [Architecture](ARCHITECTURE.md) before changing that boundary.

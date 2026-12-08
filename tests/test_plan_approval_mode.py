@@ -140,7 +140,12 @@ def test_live_prepare_plan_approval_mode_precedence(monkeypatch: pytest.MonkeyPa
         "max_context_bytes": 180000,
         "prompt_version": "test",
     }
-    base_req = {"title": "Test", "requirement": "Implement endpoint", "criteria": ["C1"], "_model_config": cfg}
+    base_req = {
+        "title": "Test",
+        "requirement": "Implement endpoint",
+        "criteria": ["C1"],
+        "_model_config": cfg,
+    }
 
     # 1. Default manual
     res_default = activities.live_prepare(dict(base_req))
@@ -229,7 +234,9 @@ def _setup_live_workflow_monkeypatches(
 ) -> list[str]:
     calls: list[str] = []
     monkeypatch.setattr("sdlc_platform.live.workflow.workflow.now", lambda: datetime.now(UTC))
-    monkeypatch.setattr("sdlc_platform.live.workflow.workflow.info", lambda: SimpleNamespace(workflow_id="live-auto"))
+    monkeypatch.setattr(
+        "sdlc_platform.live.workflow.workflow.info", lambda: SimpleNamespace(workflow_id="live-auto")
+    )
     monkeypatch.setattr("sdlc_platform.live.workflow.workflow.patched", lambda _: True)
     monkeypatch.setattr("sdlc_platform.live.workflow.workflow.all_handlers_finished", lambda: True)
     monkeypatch.setattr("sdlc_platform.live.workflow.workflow.wait_condition", wait_fn)
