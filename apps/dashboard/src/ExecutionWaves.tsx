@@ -1,0 +1,8 @@
+import React from 'react';
+export function ExecutionWaves({tickets}:{tickets:{key:string;draft:{title:string};blocked_by:{key:string;reason:string}[];sequence:number}[]}){
+ const depths=new Map<string,number>();
+ function depth(key:string,path=new Set<string>()):number{if(path.has(key))throw Error('Circular dependency: resolve before approval.');if(depths.has(key))return depths.get(key)!;const t=tickets.find(t=>t.key===key);if(!t)throw Error('A prerequisite is missing from this proposal.');const next=new Set(path).add(key);const d=t.blocked_by.length?1+Math.max(...t.blocked_by.map(e=>depth(e.key,next))):0;depths.set(key,d);return d;}
+ let error='';try{tickets.forEach(t=>depth(t.key));}catch(e){error=(e as Error).message;}
+ if(!tickets.length)return null;
+ return <section className="execution-waves" aria-label="Execution waves"><h3>Execution Waves / Dependency Graph</h3><p>Hard merge dependencies determine waves. Recommended order guides scheduling and does not create a prerequisite.</p>{error?<p role="alert">{error}</p>:<div className="wave-grid">{Array.from({length:Math.max(...depths.values())+1},(_,i)=><article key={i}><h4>Wave {i+1}</h4><small>{i===0?'No prerequisites':'After linked prerequisites merge'}</small>{tickets.filter(t=>depths.get(t.key)===i).sort((a,b)=>a.sequence-b.sequence||a.key.localeCompare(b.key)).map(t=><div className="wave-ticket" key={t.key}><strong>{t.key} · {t.draft.title||'Untitled'}</strong><small>Recommended order {t.sequence}</small>{t.blocked_by.map(d=><small key={d.key} title={d.reason}>← {d.key} must merge</small>)}</div>)}</article>)}</div>}</section>;
+}

@@ -1,0 +1,147 @@
+"""Read-only capability probes and offline baseline; never invokes a model or a write probe."""
+
+import hashlib
+from datetime import UTC, datetime
+from urllib.parse import quote
+
+from ..live.policy import GateError
+from ..live.providers import GitHub
+from ..live.sandbox import image_id, verify
+from ..stacks import MANIFESTS, layout
+from . import store
+from .context import scope
+from .models import RepositoryInput
+
+
+def probe(gh, path):
+    try:
+        gh.call("GET", path)
+        return "verified"
+    except GateError:
+        return "unavailable"
+
+
+def run(slug, revision, baseline=True):
+    item = store.get(slug)
+    if item["revision"] != revision or item["status"] == "disabled":
+        raise GateError("Profile changed or disabled; reload before preflight")
+    RepositoryInput.model_validate({k: item[k] for k in RepositoryInput.model_fields})
+    report = {
+        "ready": False,
+        "checked_at": datetime.now(UTC).isoformat(),
+        "capabilities": [],
+        "checks": [],
+        "model_calls": 0,
+    }
+    execution = None
+    try:
+        with scope(store.execution(slug)):
+            with GitHub() as gh:
+                info = gh.call("GET", "")
+                if info.get("archived") or info.get("disabled"):
+                    raise GateError("Repository is archived or disabled")
+                ref = gh.call("GET", "git/ref/heads/" + quote(item["default_branch"], safe="/"))
+                head = ref["object"]["sha"]
+                commit = gh.call("GET", "git/commits/" + head)
+                tree = commit["tree"]["sha"]
+                report.update(head_sha=head, detected_default_branch=info.get("default_branch"))
+                files = gh.files(tree)
+                report["capabilities"] = [
+                    {"name": "Contents read", "required": True, "status": "verified"},
+                    {
+                        "name": "Contents write",
+                        "required": True,
+                        "status": "unverified",
+                        "message": "Required to publish code. Read-only probes cannot prove token write scope; no write probe is performed.",
+                    },
+                    {
+                        "name": "Pull Requests read",
+                        "required": True,
+                        "status": probe(gh, "pulls?state=open&per_page=1"),
+                    },
+                    {
+                        "name": "Pull Requests write",
+                        "required": True,
+                        "status": "unverified",
+                        "message": "Required to open PRs. Verify this fine-grained token permission in GitHub.",
+                    },
+                    {
+                        "name": "Issues read",
+                        "required": True,
+                        "status": probe(gh, "issues?state=open&per_page=1"),
+                    },
+                    {
+                        "name": "Issues write",
+                        "required": False,
+                        "status": "unverified",
+                        "message": "Optional: publishing backlog tickets. Direct handoff does not need it.",
+                    },
+                    {
+                        "name": "Checks read",
+                        "required": False,
+                        "status": probe(gh, f"commits/{head}/check-runs"),
+                    },
+                    {
+                        "name": "Statuses read",
+                        "required": False,
+                        "status": probe(gh, f"commits/{head}/status"),
+                    },
+                    {
+                        "name": "Administration read",
+                        "required": False,
+                        "status": probe(
+                            gh, "branches/" + quote(item["default_branch"], safe="") + "/protection"
+                        ),
+                    },
+                ]
+                if any(c["required"] and c["status"] == "unavailable" for c in report["capabilities"]):
+                    raise GateError(
+                        "Required read capability is unavailable. Check repository access and token permissions."
+                    )
+                try:
+                    layout(files, item["stack_adapter"])
+                except ValueError as exc:
+                    raise GateError(str(exc)) from None
+                report["checks"].append({"name": "Repository layout and command policy", "status": "passed"})
+                execution = {
+                    **store.execution(slug),
+                    "policy_tree": tree,
+                    "baseline_mode": "latest_validated",
+                    "manifest_hashes": {
+                        p: hashlib.sha256(v.encode()).hexdigest()
+                        for p, v in files.items()
+                        if p in MANIFESTS[item["stack_adapter"]]
+                        or (item["stack_adapter"] == "node-typescript" and p.endswith("config.json"))
+                    },
+                    "baseline_tests": 1,
+                    "sandbox_image": image_id(),
+                }
+            if not baseline:
+                raise GateError("Metadata checked. Run the isolated baseline before enabling paid work.")
+            with scope(execution):
+                evidence = verify(files, files, head)
+            report["baseline"] = evidence
+            if not evidence or any(e["status"] != "passed" for e in evidence):
+                raise GateError(
+                    "Offline baseline failed. Check test/lint output and installed runtime dependencies; no paid work started."
+                )
+            report["ready"] = True
+            report["message"] = (
+                "Baseline passed. Manual merge only. Contents/Pull Requests write permissions remain unverified until an authorized publication."
+            )
+            execution["baseline_tests"] = next(e["tests"] for e in evidence if e["kind"] == "unit_tests")
+            for key in (
+                "registry_revision",
+                "registry_status",
+                "allowed_paths",
+                "protected_paths",
+                "test_command",
+                "lint_command",
+            ):
+                execution.pop(key, None)
+    except (GateError, UnicodeError, ValueError) as exc:
+        report["message"] = (
+            str(exc) if isinstance(exc, GateError) else "Repository data did not pass validation"
+        )
+        report["checks"].append({"name": "Preflight", "status": "failed", "message": report["message"]})
+    return store.doctor_result(slug, revision, report, execution if report["ready"] else None)

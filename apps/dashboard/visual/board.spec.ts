@@ -1,0 +1,25 @@
+import {test,expect} from '@playwright/test';
+test('deployed board follows a real no-cost simulation through human gates',async({page})=>{
+ test.setTimeout(90000);
+ const title=`Delivery Board demo ${Date.now()}`;
+ await page.goto('/');
+ await page.getByRole('button',{name:'Delivery Board',exact:true}).click();
+ await page.getByRole('button',{name:'Create simulation for demo'}).click();
+ await page.getByLabel('Title',{exact:true}).fill(title);
+ await page.getByRole('button',{name:'Create simulation',exact:true}).click();
+ await page.getByRole('button',{name:'Delivery Board',exact:true}).click();
+ await page.getByLabel('Board mode').selectOption('simulation');
+ await page.getByLabel('Search board').fill(title);
+ const board=page.getByRole('region',{name:'Delivery Board',exact:true});
+ await expect(board.getByRole('region',{name:'Awaiting Approval',exact:true})).toContainText(title,{timeout:30000});
+ await board.getByRole('button',{name:new RegExp(title)}).click();
+ await page.getByRole('region',{name:'Plan review'}).getByRole('checkbox').check();
+ await page.getByRole('button',{name:'Approve this plan',exact:true}).click();
+ await expect(board.getByRole('region',{name:'Verification & Review',exact:true})).toContainText('ready for review',{timeout:45000});
+ await board.getByRole('button',{name:new RegExp(title)}).click();
+ await expect(page.getByRole('region',{name:'Ticket transition history'})).toContainText('repairing');
+ await page.getByRole('button',{name:'Acknowledge simulated review'}).click();
+ await expect(board.getByRole('region',{name:'Demo Complete',exact:true})).toContainText(title);
+ await board.getByRole('button',{name:new RegExp(title)}).click();
+ await page.screenshot({path:'../../.artifacts/delivery-board-deployed.png',fullPage:true});
+});

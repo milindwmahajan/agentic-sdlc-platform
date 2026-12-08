@@ -1,0 +1,158 @@
+import {test,expect} from './fixtures';
+const event=(state:string,sequence=1)=>({state,sequence,message:`Recorded ${state} activity`,timestamp:new Date().toISOString()});
+const run=(id:string,state:string,extra:Record<string,unknown>={})=>({id,title:`Ticket ${id}`,state,mode:'live',repository:'team/service',cycle:0,requirement:'Example requirement for testing',criteria:[],revision:1,generation:1,budget:10,spent:0,reserved:0,evidence:[],plan:null,candidate:null,events:[event(state)],...extra});
+async function open(page:any,state:{runs:any[];items:any[];fail?:boolean}){
+ await page.addInitScript(()=>sessionStorage.setItem('sdlc.repository','team/service'));
+ await page.route('**/v1/**',async(route:any)=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/commands')&&route.request().method()==='POST'){
+   const body=route.request().postDataJSON();const current=state.runs.find(r=>r.id===path.split('/')[3]);
+   if(body.expected_revision!==current.revision||body.action==='approve_plan'&&body.plan_digest!==current.plan_digest)return route.fulfill({status:409,json:{detail:'Run changed; review the new plan'}});
+   current.state=body.action==='approve_plan'?'implementing':'reviewed';current.revision++;current.events.push(event(current.state,current.revision));return route.fulfill({json:{status:'applied'}});
+  }
+  if(path.endsWith('/handoff')&&route.request().method()==='POST')return route.fulfill({json:{id:'handoff-test'}});
+  if(path==='/v1/runs'&&state.fail)return route.fulfill({status:503,json:{}});
+  const data=path==='/v1/board'?{runs:state.runs,items:state.items.map(i=>({repository:'team/service',...i}))}:path==='/v1/runs'?state.runs:path.startsWith('/v1/runs/')?state.runs.find(r=>r.id===path.split('/').at(-1)):path==='/v1/backlog'?{items:state.items,jobs:[],sessions:[],publish_capability:{}}:path==='/v1/health'?{status:'ok'}:path==='/v1/live/status'?{ready:true}:[];
+  await route.fulfill({json:data||{}});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'Delivery Board',exact:true}).click();
+}
+test('board moves cards from recorded states, shows blockers and retains history',async({page})=>{
+ const state={runs:[run('one','planning')],items:[]};await open(page,state);
+ const board=page.getByRole('region',{name:'Delivery Board',exact:true});
+ await expect(board.getByRole('region',{name:'Planning',exact:true})).toContainText('Ticket one');
+ state.runs=[run('one','awaiting_plan_approval',{events:[event('planning'),event('awaiting_plan_approval',2)]})];
+ await expect(board.getByRole('region',{name:'Awaiting Approval',exact:true})).toContainText('Ticket one');
+ await expect(board.locator('[data-run-id="one"]')).toHaveClass(/board-changed/);
+ state.runs=[run('one','implementing',{events:[event('planning'),event('awaiting_plan_approval',2),event('implementing',3)]})];
+ await expect(board.getByRole('region',{name:'Development',exact:true})).toContainText('Ticket one');
+ state.runs=[run('one','needs_attention',{cycle:2,events:[event('implementing'),event('verifying',2),event('needs_attention',3)]})];
+ await expect(board.getByRole('region',{name:'Verification & Review',exact:true})).toContainText('Needs attention');
+ await board.locator('[data-run-id="one"]').click();
+ const history=board.getByRole('region',{name:'Ticket transition history'});
+ await expect(history).toContainText('Recorded verifying activity');
+ await expect(history.getByRole('button',{name:'Open run, approvals & evidence'})).toBeVisible();
+ await expect(board.getByRole('region',{name:'Done · Merged',exact:true})).not.toContainText('Ticket one');
+ state.runs=[run('one','pr_merged',{events:[event('verifying'),event('pr_merged',2)]})];
+ await expect(board.getByRole('region',{name:'Done · Merged',exact:true})).toContainText('Ticket one');
+ await expect.poll(()=>board.locator('.delivery-board').evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
+ await page.getByLabel('Follow the selected run as it moves across columns').uncheck();
+});
+test('board distinguishes merges, simulation completion, cancelled work and ticket revisions',async({page})=>{
+ const state={runs:[run('merged','pr_merged'),run('closed','pr_closed_unmerged'),run('demo','reviewed',{mode:'simulation'}),run('linked','implementing',{backlog_item_id:'draft',approved_revision:1})],items:[{id:'draft',state:'sent_to_sdlc',revision:1,run_id:'linked',draft:{title:'Linked ticket'}},{id:'ready',state:'approved',revision:1,draft:{title:'Approved backlog ticket'}},{id:'new',state:'needs_clarification',revision:1,draft:{title:'Clarify requirement'}}]};
+ await open(page,state);
+ await expect(page.getByRole('region',{name:'Done · Merged',exact:true})).toContainText('Ticket merged');
+ await expect(page.getByRole('region',{name:'Stopped / Closed',exact:true})).toContainText('Ticket closed');
+ await expect(page.getByRole('region',{name:'Ready',exact:true})).toContainText('Approved backlog ticket');
+ await expect(page.getByRole('region',{name:'Backlog',exact:true})).toContainText('Clarify requirement');
+ await expect(page.getByRole('button',{name:/Linked ticket/})).toHaveCount(0);
+ await page.getByLabel('Board mode').selectOption('simulation');
+ await expect(page.getByRole('region',{name:'Demo Complete',exact:true})).toContainText('Ticket demo');
+ await expect(page.getByRole('region',{name:'Done · Merged',exact:true})).toHaveCount(0);
+ await expect(page.getByText('SIMULATION VIEW · Fixture activity only. No paid models or GitHub changes.')).toBeVisible();
+ await page.getByLabel('Search board').fill('missing');await expect(page.locator('.board-card')).toHaveCount(0);
+});
+test('board stale connection, themes, keyboard access and simulation creation',async({page})=>{
+ const state={runs:[run('one','planning')],items:[],fail:false};await open(page,state);
+ const card=page.locator('[data-run-id="one"]');await expect(card).toBeVisible();
+ for(const theme of ['light','dark']){
+  await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+ }
+ await card.focus();await page.keyboard.press('Enter');await expect(page.getByRole('region',{name:'Ticket transition history'})).toBeVisible();
+ state.fail=true;await expect(page.getByText('Updates disconnected · displayed run data may be stale')).toBeVisible();
+ await page.getByRole('button',{name:'Create simulation for demo'}).click();
+ await expect(page.getByRole('button',{name:'Create simulation',exact:true})).toBeVisible();
+});
+
+test('backlog card opens the exact draft and new manual ticket stays empty',async({page})=>{
+ const draft={title:'Exact selected draft',requirement:'A sufficiently long requirement',acceptance_criteria:['Response is valid'],out_of_scope:'',constraints:'',dependencies:'',questions:[]};
+ const state={runs:[],items:[{id:'selected',state:'draft',revision:1,draft,readiness:{ready:true,reasons:[]}}]};
+ await open(page,state);await page.getByRole('button',{name:/Exact selected draft/}).click();await page.getByRole('button',{name:'Edit ticket in Backlog'}).click();
+ await expect(page.getByRole('textbox',{name:'Ticket title',exact:true})).toHaveValue('Exact selected draft');
+ await page.getByRole('button',{name:'New manual ticket'}).click();
+ await expect(page.getByRole('textbox',{name:'Ticket title',exact:true})).toHaveValue('');
+ await page.getByRole('button',{name:'Refresh backlog'}).click();
+ await expect(page.getByRole('textbox',{name:'Ticket title',exact:true})).toHaveValue('');
+});
+test('published issues link once and edited revisions remain visible without writes',async({page})=>{
+ const issue={number:12,url:'https://github.com/team/service/issues/12'};
+ const state={runs:[run('issue','planning',{ticket:issue}),run('old','pr_merged',{backlog_item_id:'revised',approved_revision:1})],items:[{id:'published',state:'published',revision:1,issue,draft:{title:'Published issue duplicate'}},{id:'revised',state:'draft',revision:2,draft:{title:'New ticket revision'}}]};
+ const writes:string[]=[];page.on('request',r=>{if(r.url().includes('/v1/')&&r.method()!=='GET')writes.push(r.url());});
+ await open(page,state);
+ await expect(page.getByRole('button',{name:/Published issue duplicate/})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:/New ticket revision/})).toBeVisible();
+ await expect(page.locator('[data-run-id="old"]')).toHaveCount(1);
+ expect(writes).toEqual([]);
+});
+test('column headers stay visible, empty stages can hide, and history closes with Escape',async({page})=>{
+ const state={runs:Array.from({length:12},(_,i)=>run(`scroll-${i}`,'planning')),items:[]};
+ await open(page,state);
+ const planning=page.getByRole('region',{name:'Planning',exact:true});
+ const header=planning.getByRole('heading');
+ const before=await planning.evaluate(el=>el.querySelector('h3')!.getBoundingClientRect().top-el.getBoundingClientRect().top);
+ const list=page.getByLabel('Planning tickets',{exact:true});
+ await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+ const after=await planning.evaluate(el=>el.querySelector('h3')!.getBoundingClientRect().top-el.getBoundingClientRect().top);
+ expect(after).toBe(before);
+ expect(await list.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+ await page.getByLabel('Hide empty stages',{exact:true}).check();
+ await expect(page.locator('.board-column')).toHaveCount(1);
+ await expect(page.getByRole('button',{name:'Next stages',exact:true})).toBeDisabled();
+ await list.evaluate(el=>el.scrollTop=0);
+ await page.locator('[data-run-id="scroll-0"]').click();
+ await expect(page.getByRole('region',{name:'Ticket transition history'})).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(page.getByRole('region',{name:'Ticket transition history'})).toHaveCount(0);
+ await expect(page.locator('[data-run-id="scroll-0"]')).toBeFocused();
+ await page.getByLabel('Hide empty stages',{exact:true}).uncheck();
+ await page.getByRole('navigation',{name:'Jump to delivery stage'}).getByRole('button',{name:/Done · Merged/}).click();
+ await expect.poll(()=>page.locator('.delivery-board').evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+});
+
+test('board scopes repositories and exposes historical stopped attempts explicitly',async({page})=>{
+ const old=event('needs_attention');old.timestamp='2020-01-01T00:00:00Z';
+ const state={runs:[run('current','implementing'),run('other','implementing',{repository:'team/other'}),run('old','needs_attention',{events:[old]})],items:[]};
+ await open(page,state);
+ await expect(page.locator('[data-run-id="other"]')).toHaveCount(0);
+ await expect(page.locator('[data-run-id="old"]')).toHaveCount(0);
+ await expect(page.getByText(/1 historical stopped attempts hidden/)).toBeVisible();
+ await page.getByLabel('Hide superseded / older stopped attempts').uncheck();
+ await expect(page.locator('[data-run-id="old"]')).toBeVisible();
+ await page.getByLabel('Board repository').selectOption('all');
+ await expect(page.locator('[data-run-id="other"]')).toBeVisible();
+ await page.getByLabel('Board repository').selectOption('active');
+ await expect(page.locator('[data-run-id="other"]')).toHaveCount(0);
+});
+test('inline approval is digest-bound and simulation review stays on the board',async({page})=>{
+ const r=run('inline','awaiting_plan_approval',{mode:'simulation',plan:['Implement safely','Test behavior'],plan_digest:'plan-v1'});
+ const state={runs:[r],items:[]};await open(page,state);
+ await page.getByLabel('Board mode').selectOption('simulation');
+ await page.locator('[data-run-id="inline"]').click();
+ const approve=page.getByRole('button',{name:'Approve this plan',exact:true});
+ await expect(approve).toBeDisabled();
+ await page.getByRole('region',{name:'Plan review'}).getByRole('checkbox').check();
+ r.plan_digest='plan-v2';r.revision++;
+ await expect(approve).toBeDisabled();
+ await page.getByRole('region',{name:'Plan review'}).getByRole('checkbox').check();
+ await approve.click();
+ await expect(page.getByRole('region',{name:'Development',exact:true})).toContainText('Ticket inline');
+ r.state='ready_for_review';r.candidate='sim-candidate';r.events.push(event(r.state,4));
+ await page.getByRole('button',{name:'Acknowledge simulated review',exact:true}).click();
+ await expect(page.getByRole('region',{name:'Demo Complete',exact:true})).toContainText('Ticket inline');
+ await expect(page.getByRole('heading',{name:'Delivery Board',exact:true})).toBeVisible();
+});
+test('inline backlog handoff requires paid acknowledgement and matching approved revision',async({page})=>{
+ const item={id:'ready-item',state:'approved',revision:1,approved_revision:1,readiness:{ready:true},draft:{title:'Ready ticket',requirement:'Build a read-only endpoint',acceptance_criteria:['GET responds 200']}};
+ const state={runs:[],items:[item]};await open(page,state);
+ await page.getByRole('button',{name:/Ready ticket/}).click();
+ const start=page.getByRole('button',{name:'Start SDLC run',exact:true});await expect(start).toBeDisabled();
+ await page.getByLabel(/I authorize paid planning/).check();await expect(start).toBeEnabled();
+ item.revision=2;item.approved_revision=2;
+ await expect(start).toBeDisabled();
+ await page.getByLabel(/I authorize paid planning/).check();
+ const request=page.waitForRequest(r=>r.url().endsWith('/handoff'));
+ await start.click();expect((await request).postDataJSON().approved_revision).toBe(2);
+ await expect(page.getByRole('heading',{name:'Delivery Board',exact:true})).toBeVisible();
+});

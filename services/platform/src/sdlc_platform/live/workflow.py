@@ -1,0 +1,527 @@
+"""Live pilot orchestration: bounded calls, version-bound approval, no automatic merge."""
+
+import asyncio
+from datetime import timedelta
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
+
+with workflow.unsafe.imports_passed_through():
+    from ..domain import digest, event, new_state, public_state
+    from ..stacks import adapter, is_test
+    from .policy import acceptance_repair_failures, verify_evidence
+    from .task_contracts import approval_digest
+
+
+class StopRun(Exception):
+    pass
+
+
+@workflow.defn
+class LiveWorkflow:
+    def __init__(self):
+        self.s = None
+        self.cancel_requested = False
+        self.pending_discussion = None
+        self.manual_merge_requested = False
+        self.lock = asyncio.Lock()
+
+    @workflow.query
+    def snapshot(self) -> dict:
+        return public_state(self.s) if self.s else {}
+
+    async def persist(self):
+        await workflow.execute_activity(
+            "persist",
+            public_state(self.s),
+            start_to_close_timeout=timedelta(seconds=15),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+
+    async def step(self, state: str, message: str):
+        event(self.s, state, message, workflow.now().isoformat())
+        await self.persist()
+
+    @workflow.update
+    async def act(self, cmd: dict) -> dict:
+        async with self.lock:
+            key, fingerprint = cmd["command_id"], digest(cmd)
+            old = self.s["commands"].get(key)
+            if old:
+                return (
+                    old["result"]
+                    if old["digest"] == fingerprint
+                    else {"status": "rejected", "reason": "Command key reused with different input"}
+                )
+            if len(self.s["commands"]) >= 30 or cmd["expected_revision"] != self.s["revision"]:
+                return {"status": "rejected", "reason": "Run changed or command limit reached; refresh"}
+            if cmd["action"] == "approve_plan" and self.s["state"] == "awaiting_plan_approval":
+                if cmd.get("plan_digest") != self.s["plan_digest"]:
+                    return {"status": "rejected", "reason": "Approval does not match this plan"}
+                if self.s.get("questions"):
+                    return {"status": "rejected", "reason": "Answer the blocking planner questions first"}
+                self.s["approved_plan"] = self.s["plan_digest"]
+                self.s["plan_approval"] = {
+                    "digest": self.s["plan_digest"],
+                    "actor": cmd.get("actor"),
+                    "timestamp": workflow.now().isoformat(),
+                    "revision": self.s["revision"],
+                }
+                await self.step("queued", "Owner approved this requirement, base, policy, and plan.")
+            elif cmd["action"] == "discuss_plan" and self.s["state"] == "awaiting_plan_approval":
+                if not self.s.get("discussion_enabled"):
+                    return {"status": "rejected", "reason": "Start a new run to use plan discussion"}
+                if cmd.get("plan_digest") != self.s["plan_digest"]:
+                    return {"status": "rejected", "reason": "Plan changed; refresh before sending"}
+                message = cmd.get("message", "").strip()
+                if not message or len(message) > 2000:
+                    return {"status": "rejected", "reason": "Message must contain 1–2000 characters"}
+                if self.s["discussion_spent"] >= self.s["discussion_budget"]:
+                    return {
+                        "status": "rejected",
+                        "reason": "Discussion limit reached; start a new run for more changes",
+                    }
+                self.s["approved_plan"] = None
+                self.pending_discussion = message
+                self.s["discussion"].append(
+                    {
+                        "role": "owner",
+                        "message": message,
+                        "version": self.s["generation"],
+                        "timestamp": workflow.now().isoformat(),
+                    }
+                )
+                await self.step("discussing_plan", "Planner is responding. Implementation remains paused.")
+            elif cmd["action"] == "require_manual_merge" and self.s["state"] == "awaiting_checks":
+                self.manual_merge_requested = True
+                self.s["manual_merge_requested"] = True
+                await self.step(
+                    "awaiting_checks",
+                    "Owner requires manual merge; automatic merge authorization revoked for this run.",
+                )
+            elif cmd["action"] == "cancel" and self.s["state"] not in {
+                "publishing",
+                "merging",
+                "merged",
+                "merge_unconfirmed",
+                "pr_opened",
+                "needs_attention",
+                "cancelled",
+                "expired",
+            }:
+                self.cancel_requested = True
+                await self.step(
+                    "cancelling",
+                    "Cancellation requested. Current bounded activity may finish; no next stage will start.",
+                )
+            else:
+                return {
+                    "status": "rejected",
+                    "reason": "Action unavailable. Live revisions require a new run; publication cannot be cancelled mid-write.",
+                }
+            result = {"status": "applied", "revision": self.s["revision"], "state": self.s["state"]}
+            self.s["commands"][key] = {"digest": fingerprint, "result": result}
+            return result
+
+    async def finish_merge(self, context, args):
+        request = {
+            **args,
+            "context": context,
+            "pr": self.s["pr"],
+            "evidence": self.s["evidence"],
+            "approved_plan": self.s["approved_plan"],
+            "plan_digest": self.s["plan_digest"],
+        }
+        deadline = workflow.now() + timedelta(minutes=30)
+        await self.step(
+            "awaiting_checks",
+            "PR published. Waiting for GitHub checks and merge eligibility; automatic merge is authorized.",
+        )
+        while workflow.now() < deadline:
+            if self.manual_merge_requested:
+                await self.step(
+                    "pr_opened", "PR is ready for manual review; automatic merge was disabled for this run."
+                )
+                return
+            result = await self.operation("live_merge_check", request)
+            self.s["merge_check"] = result
+            if self.manual_merge_requested:
+                continue
+            if result["status"] == "eligible":
+                await self.step(
+                    "merging",
+                    "Rechecking the exact candidate, current policy and branch protection before merge.",
+                )
+                result = await self.operation("live_merge_execute", request)
+            if result["status"] == "merged":
+                self.s["merge_result"] = result
+                await self.step(
+                    "merged",
+                    "GitHub merge confirmed. Deployment is owned by the repository pipeline and is not verified here.",
+                )
+                return
+            await self.step(
+                "awaiting_checks", result.get("reason", "GitHub checks or required approvals are pending")
+            )
+            try:
+                await workflow.wait_condition(
+                    lambda: self.cancel_requested or self.manual_merge_requested,
+                    timeout=timedelta(seconds=30),
+                )
+            except TimeoutError:
+                pass
+        await self.step(
+            "needs_attention",
+            "Automatic merge timed out after 30 minutes. PR remains available for manual review; no blind merge retry.",
+        )
+
+    async def operation(self, name: str, value: dict, model_calls=0, attempts=1) -> dict:
+        if self.cancel_requested:
+            raise InterruptedError
+        if self.s["spent"] + self.s["reserved"] + model_calls > self.s["budget"]:
+            raise ValueError("Model call limit exhausted")
+        self.s["reserved"] += model_calls
+        await self.persist()
+        if self.cancel_requested:
+            self.s["reserved"] -= model_calls
+            raise InterruptedError
+        result = await workflow.execute_activity(
+            name,
+            value,
+            start_to_close_timeout=timedelta(minutes=10),
+            schedule_to_close_timeout=timedelta(minutes=12),
+            retry_policy=RetryPolicy(maximum_attempts=attempts),
+        )
+        self.s["reserved"] -= model_calls
+        self.s["spent"] += model_calls
+        if result.get("usage"):
+            self.s["model_usage"].append(result["usage"])
+        if self.cancel_requested:
+            raise InterruptedError
+        return result
+
+    def set_plan(self, context):
+        plan = context["plan"]
+        self.s["plan"] = [
+            *plan["steps"],
+            *["Decision: " + x for x in plan.get("decisions", [])],
+            *["Risk: " + x for x in plan["risks"]],
+            *[f"AC-{i + 1}: {x}" for i, x in enumerate(plan["acceptance_tests"])],
+        ]
+        self.s["questions"] = plan["questions"]
+        self.s["plan_digest"] = approval_digest(context)
+        self.s["plan_versions"].append(
+            {
+                "version": self.s["generation"],
+                "plan": self.s["plan"],
+                "questions": self.s["questions"],
+                "digest": self.s["plan_digest"],
+            }
+        )
+
+    async def discuss_until_approved(self, context):
+        self.set_plan(context)
+        # A discussion never extends the original approval deadline.
+        deadline = workflow.now() + timedelta(days=1)
+        while not self.s["approved_plan"]:
+            await self.step(
+                "awaiting_plan_approval",
+                "Answer blocking questions before approval."
+                if self.s["questions"]
+                else "Discuss or approve this plan. Implementation stays paused until you approve the latest version.",
+            )
+            try:
+                await workflow.wait_condition(
+                    lambda: self.s["approved_plan"] or self.pending_discussion or self.cancel_requested,
+                    timeout=max(timedelta(0), deadline - workflow.now()),
+                )
+            except TimeoutError:
+                await self.step("expired", "Plan approval expired; create a fresh run.")
+                raise StopRun from None
+            if self.cancel_requested:
+                raise InterruptedError
+            if self.s["approved_plan"]:
+                break
+            message = self.pending_discussion
+            self.pending_discussion = None
+            # Charge before dispatch; a timeout is ambiguous and must not allow a free retry.
+            self.s["discussion_spent"] += 1
+            await self.persist()
+            result = await self.operation("live_discuss_plan", {"context": context, "message": message})
+            if result.get("error"):
+                await self.step("needs_attention", result["error"])
+                raise StopRun
+            context["plan"] = result["plan"]
+            self.s["generation"] += 1
+            self.s["discussion"].append(
+                {
+                    "role": "planner",
+                    "message": result["answer"],
+                    "change_summary": result["change_summary"],
+                    "version": self.s["generation"],
+                    "timestamp": workflow.now().isoformat(),
+                }
+            )
+            context["discussion"] = list(self.s["discussion"])
+            self.set_plan(context)
+
+    async def checked_candidate(self, context, files, protected_tests):
+        while True:
+            checked = await self.operation("live_preflight", {"context": context, "files": files})
+            files = checked["files"]
+            failures = checked["issues"]
+            if not failures:
+                verified = await self.operation(
+                    "live_tests",
+                    {
+                        "context": context,
+                        "files": files,
+                        "candidate": "unsealed-preflight",
+                    },
+                )
+                failures = [e for e in verified["evidence"] if e["status"] != "passed"]
+            self.s["verification_failures"] = failures
+            if not failures:
+                return files
+            if self.s["cycle"] >= 2:
+                await self.step(
+                    "needs_attention", "Verification still fails after two repair attempts; no PR published."
+                )
+                raise StopRun
+            test_failures = acceptance_repair_failures(failures, protected_tests)
+            repair_activity = "live_test_repair" if test_failures else "live_repair"
+            repair_agent = "independent test author" if test_failures else "development agent"
+            self.s["cycle"] += 1
+            await self.step(
+                "repairing",
+                f"Repair {self.s['cycle']}/2: routing verification failures to the {repair_agent}.",
+            )
+            repaired = await self.operation(
+                repair_activity,
+                {
+                    "context": context,
+                    "files": files,
+                    "failures": test_failures or failures,
+                    "protected_tests": protected_tests,
+                },
+                model_calls=1,
+            )
+            if repaired.get("error"):
+                await self.step("needs_attention", repaired["error"])
+                raise StopRun
+            files = repaired["files"]
+            await self.step(
+                "verifying", "Rechecking repaired code, unit tests, and unchanged regression tests."
+            )
+
+    @workflow.run
+    async def run(self, request: dict) -> dict:
+        self.s = new_state(workflow.info().workflow_id, {**request, "scenario": "live", "budget": 7})
+        self.s.update(
+            mode="live",
+            request_digest=request.get("_request_digest", digest(request)),
+            model_usage=[],
+            pr=None,
+            repository=request.get("_repository_profile", {}).get("repository", "example/task-tracker-pilot"),
+            base=None,
+            branch="codex/" + workflow.info().workflow_id,
+        )
+        discussion_enabled = workflow.patched("plan-discussion-v1")
+        if discussion_enabled:
+            self.s.update(
+                discussion_enabled=True,
+                discussion=[],
+                discussion_spent=0,
+                discussion_budget=3,
+                plan_versions=[],
+            )
+        try:
+            await self.step(
+                "planning", "Reading the approved repository and running baseline checks before planning."
+            )
+            prepared = await self.operation("live_prepare", request, model_calls=1)
+            context = prepared["context"]
+            self.s.update(
+                requirement=context["requirement"],
+                base=context["base"]["sha"],
+                ticket=context.get("external_ticket") or context["issue"],
+                baseline=context["baseline"],
+                policy=context["profile"]["id"],
+                repository_profile=context["profile"],
+                repository=context["profile"].get("repository", self.s["repository"]),
+                model_config=context["model_config"],
+            )
+            if context.get("recovery"):
+                self.s["recovery_of"] = context["recovery"]["parent_id"]
+                self.s["branch"] = context["recovery"]["branch"]
+            if context.get("external_ticket", {}).get("backlog_item_id"):
+                self.s["backlog_item_id"] = context["external_ticket"]["backlog_item_id"]
+                self.s["approved_revision"] = context["external_ticket"]["approved_revision"]
+            if "merge_policy" in context:
+                self.s["merge_policy"] = context["merge_policy"]
+            if "task_contract" in context:
+                self.s["task_contract"] = context["task_contract"]
+            if prepared.get("error"):
+                await self.step("needs_attention", prepared["error"])
+                raise StopRun
+            if discussion_enabled:
+                await self.discuss_until_approved(context)
+            else:
+                plan = context["plan"]
+                self.s["plan"] = [
+                    "Budget: five standard model calls plus at most two repair calls; seven total. Original and independent tests remain protected.",
+                    *plan["steps"],
+                    *["Decision: " + x for x in plan.get("decisions", [])],
+                    *["Risk: " + x for x in plan["risks"]],
+                    *[f"AC-{i + 1}: {x}" for i, x in enumerate(plan["acceptance_tests"])],
+                ]
+                if plan["questions"]:
+                    self.s["questions"] = plan["questions"]
+                    await self.step(
+                        "needs_attention", "Planner needs clarification: " + " | ".join(plan["questions"])
+                    )
+                    raise StopRun
+                self.s["plan_digest"] = approval_digest(context, discussion=False)
+                await self.step(
+                    "awaiting_plan_approval",
+                    "Review the live plan. Approval allows bounded model calls and PR publication; it does not authorize merge.",
+                )
+                try:
+                    await workflow.wait_condition(
+                        lambda: self.s["approved_plan"] or self.cancel_requested, timeout=timedelta(days=1)
+                    )
+                except TimeoutError:
+                    await self.step("expired", "Plan approval expired; create a fresh run.")
+                    raise StopRun from None
+                if self.cancel_requested:
+                    raise InterruptedError
+            await self.step(
+                "implementing", "Development agent is generating application changes and unit tests."
+            )
+            implemented = await self.operation("live_implement", context, model_calls=1)
+            if implemented.get("error"):
+                await self.step("needs_attention", implemented["error"])
+                raise StopRun
+            await self.step(
+                "verifying",
+                "Checking syntax, lint, unit tests, and regression before the independent test-agent call.",
+            )
+            implemented["files"] = await self.checked_candidate(context, implemented["files"], [])
+            await self.step("testing", "Independent test agent is adding acceptance and boundary tests.")
+            tested = await self.operation(
+                "live_test_author", {"context": context, "files": implemented["files"]}, model_calls=1
+            )
+            if tested.get("error"):
+                await self.step("needs_attention", tested["error"])
+                raise StopRun
+            independent_tests = [
+                p
+                for p in tested["files"]
+                if is_test(p, adapter(context["profile"])) and p not in implemented["files"]
+            ]
+            await self.step(
+                "verifying",
+                "Verifying independent tests; only the test author may correct permitted lint defects.",
+            )
+            tested["files"] = await self.checked_candidate(context, tested["files"], independent_tests)
+            args = {
+                "context": context,
+                "files": tested["files"],
+                "run_id": self.s["id"],
+                "timestamp": workflow.now().isoformat(),
+            }
+            sealed = await self.operation("live_seal", args)
+            self.s["candidate"] = sealed["candidate"]
+            args["candidate"] = sealed["candidate"]
+            await self.step(
+                "verifying",
+                "Running lint, new tests, and the unchanged baseline suite in a credential-free, offline container.",
+            )
+            tests = await self.operation("live_tests", args)
+            self.s["evidence"] = tests["evidence"]
+            if any(e["status"] != "passed" for e in tests["evidence"]):
+                await self.step(
+                    "needs_attention",
+                    "Candidate tests failed. No PR published; review the recorded evidence.",
+                )
+                raise StopRun
+            await self.step(
+                "verifying",
+                "Separate code and security agents are reviewing the exact candidate with independent contexts.",
+            )
+            reviews = await asyncio.gather(
+                *[
+                    self.operation("live_review", {**args, "kind": kind}, model_calls=1)
+                    for kind in ("code_review", "security_review")
+                ],
+                return_exceptions=True,
+            )
+            if workflow.patched("retain-completed-review-evidence-v1"):
+                self.s["evidence"].extend(r["evidence"] for r in reviews if not isinstance(r, BaseException))
+            for result in reviews:
+                if isinstance(result, BaseException):
+                    raise result
+            if not workflow.patched("retain-completed-review-evidence-v1"):
+                self.s["evidence"].extend(r["evidence"] for r in reviews)
+            if not verify_evidence(self.s["evidence"], self.s["candidate"]):
+                await self.step(
+                    "needs_attention",
+                    "Independent review blocked publication. Findings require a new, reviewed run.",
+                )
+                raise StopRun
+            if self.cancel_requested:
+                raise InterruptedError
+            await self.step(
+                "publishing",
+                "Rechecking ticket and base freshness, then publishing the verified candidate. Merge remains manual.",
+            )
+            self.s["pr"] = await self.operation(
+                "live_publish",
+                {
+                    **args,
+                    "title": self.s["title"],
+                    "plan_digest": self.s["approved_plan"],
+                    "evidence": self.s["evidence"],
+                },
+                attempts=2,
+            )
+            self.s["publication_guard"] = {
+                "strategy": "expected-head-lease"
+                if context.get("recovery")
+                else "create-or-confirm-owned-branch",
+                "expected_previous_head": context.get("recovery", {}).get("head"),
+                "published_candidate": self.s["candidate"],
+                "status": "publisher_confirmed",
+                "timestamp": workflow.now().isoformat(),
+            }
+            if (
+                workflow.patched("guarded-auto-merge-v1")
+                and context.get("merge_policy", {}).get("mode") == "automatic"
+            ):
+                await self.finish_merge(context, args)
+            else:
+                await self.step(
+                    "pr_opened",
+                    "Real GitHub PR opened. Manual merge required after GitHub checks and human review.",
+                )
+        except StopRun:
+            pass
+        except InterruptedError:
+            await self.step(
+                "cancelled",
+                "Automatic work stopped. Inspect any published PR for its current GitHub status.",
+            )
+        except ActivityError as exc:
+            reason = str(exc.cause) if exc.cause else "Integration failed"
+            await self.step(
+                "merge_unconfirmed" if self.s["state"] == "merging" else "needs_attention",
+                reason + ". Check GitHub for any completed publication or merge before retrying.",
+            )
+        except ValueError:
+            await self.step(
+                "needs_attention", "Execution budget or contract failed; no further work scheduled."
+            )
+        await workflow.wait_condition(workflow.all_handlers_finished)
+        await self.persist()
+        return public_state(self.s)

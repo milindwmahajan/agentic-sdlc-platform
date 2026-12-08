@@ -1,0 +1,701 @@
+import hashlib
+import os
+import re
+import time
+from functools import wraps
+from pathlib import Path
+
+from pydantic import ValidationError
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+
+from ..stacks import NODE, adapter, guidance, is_test
+from . import diagnostics, prompts, tracing
+from .acceptance_contract import validate_title_examples
+from .baseline import enforce_baseline_evidence
+from .catalog import validate_model_access, validate_run_configuration
+from .models import Model, configuration
+from .policy import (
+    Changes,
+    GateError,
+    Plan,
+    PlanDiscussion,
+    RepairChanges,
+    Review,
+    apply_changes,
+    mapped_plan,
+    new_tests_collected,
+    profile,
+    validate_acceptance_repair,
+    validate_repair,
+    verify_evidence,
+)
+from .providers import GitHub
+from .repair_context import candidate_hazards
+from .sandbox import CodeCheckError, image_id, verify
+from .task_contracts import CREATE_TASK, contract_for, select_contract
+
+
+def guarded(fn):
+    @activity.defn(name=fn.__name__)
+    @wraps(fn)
+    def call(request: dict) -> dict:
+        info = activity.info()
+        token = diagnostics.begin(
+            run_id=info.workflow_id,
+            workflow_run_id=info.workflow_run_id,
+            activity_id=info.activity_id,
+            activity=fn.__name__,
+            attempt=info.attempt,
+        )
+        started = time.monotonic()
+        ref = diagnostics.emit("activity_started")
+        try:
+            from ..repositories.context import require_ready, scope
+
+            selected_profile = (
+                request.get("_repository_profile")
+                or request.get("context", {}).get("profile")
+                or request.get("profile")
+            )
+            if os.environ.get("SDLC_REPOSITORY_REGISTRY") == "1" and not (selected_profile or {}).get(
+                "registry_revision"
+            ):
+                from ..repositories.store import execution
+
+                repository = (
+                    (selected_profile or {}).get("repository")
+                    or request.get("_external_ticket", {}).get("repository")
+                    or profile()["repository"]
+                )
+                selected_profile = execution(repository, ready=True)
+            selected_repo = (selected_profile or {}).get("repository") or profile().get("repository")
+            with tracing.activity_span(
+                info.workflow_id,
+                fn.__name__,
+                attempt=info.attempt,
+                repository=selected_repo,
+                inputs={"activity": fn.__name__, "attempt": info.attempt},
+            ) as span:
+                if selected_profile and selected_profile.get("registry_revision"):
+                    with scope(selected_profile):
+                        require_ready()
+                        result = fn(request)
+                else:
+                    result = fn(request)
+                if result.get("error"):
+                    span.set_error(str(result["error"]))
+                else:
+                    span.set_outputs({"status": "ok", "has_usage": bool(result.get("usage"))})
+            if result.get("error"):
+                result["error"] += f" [diagnostic: {ref}]"
+                diagnostics.emit("activity_failed", duration_ms=diagnostics.elapsed(started))
+            else:
+                diagnostics.emit("activity_completed", duration_ms=diagnostics.elapsed(started))
+            return result
+        except Exception as exc:  # noqa: BLE001 -- retain safe stack metadata, never raw exception inputs
+            diagnostics.failure(exc)
+            diagnostics.emit("activity_failed", duration_ms=diagnostics.elapsed(started))
+            reason = str(exc) if isinstance(exc, GateError) else f"{fn.__name__}: {type(exc).__name__}"
+            raise ApplicationError(
+                f"{reason} [diagnostic: {ref}]",
+                non_retryable=fn.__name__ != "live_publish",
+            ) from None
+        finally:
+            diagnostics.end(token)
+
+    return call
+
+
+CONCURRENCY_GUIDANCE = (
+    "For a concurrency test, start one application lifespan/client fixture before seeding shared state. "
+    "Do not enter a new TestClient(app) context in each thread: startup hooks can reset the store. "
+    "Send concurrent requests through the same running application; synchronize their start and collect "
+    "all futures so thread exceptions fail the test. At 999 of 1000 slots, assert exactly one HTTP 201, "
+    "19 HTTP 503 responses for 20 requests, exactly 1000 stored tasks, and preservation of seeded tasks. "
+    "Never make assertions tautological by adding expected values to observed results. Reset state between "
+    "tests, not between concurrent requests. Inspect lifecycle and fixture effects before changing locking."
+)
+
+
+def model_context(context: dict, files: dict | None = None):
+    validate_run_configuration(context["model_config"])
+    from ..retrieval import context_source
+
+    source, retrieval = context_source(context, files)
+    payload = {
+        "retrieval": retrieval,
+        "_model_config": context["model_config"],
+        "requirement": context["requirement"],
+        "criteria": context["criteria"],
+        "source": source,
+        "plan": context.get("plan"),
+        "repository_policy": context.get("profile", {}),
+        "plan_discussion": context.get("discussion", []),
+        "base": context["base"]["sha"],
+        "verification_guidance": CONCURRENCY_GUIDANCE,
+        "trusted_documentation_contract": Path(__file__)
+        .with_name("templates")
+        .joinpath("task_documentation.py")
+        .read_text(),
+        "response_contract_guidance": (
+            "Required response fields are id, title and status; the requirement does not forbid other "
+            "response fields. Check required-field inclusion, never exact set equality. The INPUT alone "
+            "must have exactly one title field. Do not confuse request and response field rules."
+        ),
+        "state_and_unicode_guidance": (
+            "Do not rebind shared collection objects that tests or dependencies import directly; clear in place "
+            "under their lock, or use consistent application-instance state access. Valid emoji test strings "
+            "must use actual Unicode scalar values, not UTF-16 surrogate pairs in Python literals."
+        ),
+    }
+    if context.get("recovery"):
+        payload["recovery"] = context["recovery"]
+    payload["stack_guidance"] = guidance(context.get("profile", {}))
+    if adapter(context.get("profile", {})) == NODE:
+        payload.pop("state_and_unicode_guidance", None)
+    payload["task_contract"] = contract_for(context)
+    if contract_for(context) != CREATE_TASK:
+        for key in ("verification_guidance", "trusted_documentation_contract", "response_contract_guidance"):
+            payload.pop(key, None)
+    return payload
+
+
+@guarded
+def live_prepare(request: dict) -> dict:
+    if request.get("_merge_policy", {}).get("mode") == "automatic":
+        from ..storage import get_merge_policy
+        from .merge import capability
+
+        if get_merge_policy() != request["_merge_policy"]:
+            raise GateError("Merge policy changed; create a new run")
+        prerequisite = capability()
+        if not prerequisite["ready"]:
+            raise GateError(prerequisite["reason"])
+    if request.get("_external_ticket"):
+        from ..tickets.broker import fresh_ticket
+        from ..tickets.models import readiness
+        from ..tickets.store import config as intake_config
+
+        selected_ticket = fresh_ticket(request["_external_ticket"])
+        if not readiness(selected_ticket)["ready"]:
+            raise GateError("Ticket does not pass deterministic readiness")
+        if request.get("_intake_automatic"):
+            current = intake_config()
+            if (
+                current["mode"] != "auto_plan_on_ready_label"
+                or current["revision"] != request["_intake_config_revision"]
+                or current["trigger_label"] not in selected_ticket.labels
+            ):
+                raise GateError("Ticket trigger authorization changed before planning")
+    selected_config = request.get("_model_config") or configuration()
+    validate_run_configuration(selected_config)
+    validate_model_access(selected_config)
+    with GitHub() as gh:
+        base = gh.base()
+        files = gh.files(base["tree"])
+        recovery = None
+        if request.get("_recovery"):
+            from ..prs.recovery import prepare
+
+            recovery = prepare(gh, request["_recovery"], base)
+        issue = gh.issue(request["issue_number"]) if request.get("issue_number") else None
+    for path, expected in profile()["manifest_hashes"].items():
+        if path not in files or hashlib.sha256(files[path].encode()).hexdigest() != expected:
+            raise GateError("Dependency manifest changed; re-onboard before execution")
+    baseline = verify(files, files, base["sha"])
+    if any(e["status"] != "passed" for e in baseline):
+        raise GateError("Baseline verification failed; fix onboarding before generating code")
+    context = {
+        "base": base,
+        "retrieval_enabled": os.environ.get("SDLC_REPOSITORY_REGISTRY") == "1",
+        "files": files,
+        "requirement": request["requirement"],
+        "criteria": request["criteria"],
+        "issue": None,
+        "baseline": baseline,
+        "profile": profile(),
+        "image": image_id(),
+        "model_config": selected_config,
+    }
+    if recovery:
+        context["recovery"] = recovery
+    if request.get("_external_ticket"):
+        context["external_ticket"] = request["_external_ticket"]
+    if "_merge_policy" in request:
+        context["merge_policy"] = request["_merge_policy"]
+    if request.get("issue_number"):
+        context["issue"] = issue
+        context["requirement"] = context["issue"]["title"] + "\n\n" + context["issue"]["body"]
+    with GitHub() as gh:
+        gh.fresh(context)
+    if request.get("_intake_automatic"):
+        # Baseline verification can take minutes; recheck opt-in immediately before paid planning.
+        current = intake_config()
+        latest_ticket = fresh_ticket(request["_external_ticket"])
+        if (
+            current["mode"] != "auto_plan_on_ready_label"
+            or current["revision"] != request["_intake_config_revision"]
+            or current["trigger_label"] not in latest_ticket.labels
+        ):
+            raise GateError("Ticket trigger authorization changed before paid planning")
+    if activity.in_activity():
+        tracing.ensure_root_run(
+            activity.info().workflow_id,
+            repository=profile().get("repository"),
+            title=request.get("title"),
+            mode="live",
+            metadata={"base_sha": base["sha"], "stack_adapter": adapter(profile())},
+        )
+    context["task_contract"] = (
+        "node-feature-v1"
+        if adapter(context["profile"]) == NODE
+        else select_contract(context["criteria"], context["profile"].get("repository"))
+    )
+    value, usage = Model().complete(
+        "planner",
+        prompts.get_prompt(
+            "planner_create_task" if contract_for(context) == CREATE_TASK else "planner_default"
+        ).instructions,
+        {
+            **model_context(context),
+            "output_schema": Plan.model_json_schema(),
+            "acceptance_criteria": [
+                {"id": f"AC-{i + 1}", "requirement": c} for i, c in enumerate(context["criteria"])
+            ],
+        },
+    )
+    from .policy import mapped_plan
+
+    try:
+        context["plan"] = mapped_plan(value, context["criteria"])
+    except (ValidationError, GateError) as exc:
+        diagnostics.failure(exc)
+        # The provider call completed. Return its usage even when its plan is rejected.
+        return {
+            "context": context,
+            "usage": usage,
+            "error": "Planner returned an invalid plan contract. Each AC ID needs one nonempty test group, and blocking questions need impact and no-safe-default explanations.",
+        }
+    return {"context": context, "usage": usage}
+
+
+@guarded
+def live_discuss_plan(request: dict) -> dict:
+    context = request["context"]
+    value, usage = Model().complete(
+        "planner",
+        prompts.get_prompt("discuss_plan").instructions,
+        {
+            **model_context(context),
+            "owner_message": request["message"],
+            "output_schema": PlanDiscussion.model_json_schema(),
+            "acceptance_criteria": [
+                {"id": f"AC-{i + 1}", "requirement": c} for i, c in enumerate(context["criteria"])
+            ],
+        },
+    )
+    try:
+        response = PlanDiscussion.model_validate(value)
+        plan = mapped_plan(response.plan.model_dump(), context["criteria"])
+    except (ValidationError, GateError) as exc:
+        diagnostics.failure(exc)
+        return {"usage": usage, "error": "Planner discussion returned an invalid plan; no approval accepted."}
+    return {
+        "plan": plan,
+        "answer": response.answer,
+        "change_summary": response.change_summary,
+        "usage": usage,
+    }
+
+
+@guarded
+def live_implement(context: dict) -> dict:
+    if context["profile"] != profile() or context["image"] != image_id():
+        raise GateError("Execution policy or image changed; reapprove a new run")
+    with GitHub() as gh:
+        gh.fresh(context)
+    value, usage = Model().complete(
+        "implementer",
+        prompts.get_prompt(
+            "implementer_create_task" if contract_for(context) == CREATE_TASK else "implementer_default"
+        ).instructions,
+        model_context(context),
+    )
+    try:
+        files = apply_changes(context["files"], Changes.model_validate(value), "implementer")
+        if not any(is_test(p, adapter(context["profile"])) and p not in context["files"] for p in files):
+            raise GateError("Implementation must include new unit tests")
+    except (ValidationError, GateError) as exc:
+        diagnostics.failure(exc)
+        return {
+            "error": "Implementation output violates the schema, file policy, or required unit tests.",
+            "usage": usage,
+        }
+    return {"files": files, "usage": usage}
+
+
+@guarded
+def live_test_author(request: dict) -> dict:
+    candidate = dict(request["files"])
+    legacy = contract_for(request["context"]) == CREATE_TASK
+    if legacy:
+        documentation_path = "tests/test_acceptance_documentation_contract.py"
+        if documentation_path in candidate:
+            raise GateError("Reserved documentation contract path is already present")
+        candidate[documentation_path] = (
+            Path(__file__).with_name("templates").joinpath("task_documentation.py").read_text()
+        )
+    value, usage = Model().complete(
+        "test_author",
+        prompts.get_prompt("test_author_create_task" if legacy else "test_author_default").instructions,
+        {
+            **model_context(request["context"], candidate),
+            "output_schema": Changes.model_json_schema(),
+        },
+    )
+    try:
+        changes = Changes.model_validate(value)
+    except ValidationError as exc:
+        diagnostics.failure(exc)
+        # Never include model text, source, or exception inputs in diagnostic messages.
+        codes = sorted({e["type"] for e in exc.errors(include_input=False, include_url=False)})
+        return {"usage": usage, "error": "Test-agent response schema rejected: " + ", ".join(codes)}
+    try:
+        if legacy:
+            validate_title_examples(changes, request["context"]["criteria"])
+        files = apply_changes(candidate, changes, "tester")
+    except GateError as exc:
+        diagnostics.failure(exc)
+        return {"usage": usage, "error": "Test-agent file policy rejected: " + str(exc)}
+    return {"files": files, "usage": usage}
+
+
+@guarded
+def live_preflight(request: dict) -> dict:
+    context = request["context"]
+    if context["profile"] != profile() or context["image"] != image_id():
+        raise GateError("Execution policy or image changed; approve a new run")
+    try:
+        files = verify(request["files"], context["files"], "preflight", normalize=True)
+        return {"files": files, "issues": []}
+    except CodeCheckError as exc:
+        return {"files": exc.files, "issues": exc.issues}
+
+
+def repair_feedback(failures, files):
+    guidance = {
+        "E501": "Line exceeds repository length limit. Split string literals into shorter adjacent literals "
+        "inside parentheses, accounting for indentation. Parentheses around an unchanged long literal "
+        "do not fix it. Wrap comments/docstrings without altering behavior.",
+        "B008": "A function call is used as a parameter default. For FastAPI Body/Depends/Query metadata, "
+        "use typing.Annotated: parameter: Annotated[ExistingType, Body(...)] rather than "
+        "parameter: ExistingType = Body(...). Preserve metadata and required/optional behavior; "
+        "do not simply remove validation or dependency injection.",
+        "B016": "Raise an exception instance/class, never a string or other literal. Keep valid Pydantic "
+        "ValueError validation. If an exception cannot be JSON-encoded, fix the response handler instead.",
+        "invalid-syntax": "Correct Python syntax while preserving the approved behavior.",
+        "NODE-SYNTAX": "Correct JavaScript/erasable TypeScript syntax without changing the approved behavior; no JSX or transpilation is available.",
+    }
+    result = []
+    for index, failure in enumerate(failures):
+        item = {**failure, "finding_id": f"F-{index + 1}"}
+        if failure.get("code"):
+            item["guidance"] = guidance.get(failure["code"], "Resolve this lint rule without suppressing it.")
+            lines = files.get(failure.get("path"), "").splitlines()
+            line = failure.get("line", 0)
+            if isinstance(line, int) and 0 < line <= len(lines):
+                item["source_excerpt"] = [
+                    {"line": i + 1, "text": lines[i]}
+                    for i in range(max(0, line - 3), min(len(lines), line + 3))
+                ]
+                item["line_length"] = len(lines[line - 1])
+        summary = failure.get("summary", "")
+        if "root_validator" in summary or "skip_on_failure" in summary:
+            item["dependency_hint"] = (
+                "The locked pilot uses Pydantic v2. Do not combine v1 root_validator arguments with "
+                "v2 model_validator: skip_on_failure is not supported by model_validator. Migrate "
+                "the whole validator, including its signature and return value. An after validator "
+                "is an instance method returning self; a before validator accepts and returns raw input. "
+                "Raise ValueError for invalid input; TypeError propagates instead of becoming HTTP 422."
+            )
+        if "concurrent" in summary and "TestClient" in summary:
+            item["lifecycle_check"] = CONCURRENCY_GUIDANCE
+        if "Object of type object is not JSON serializable" in summary:
+            item["root_cause_hint"] = (
+                "The client cannot encode a Python object() as JSON, so this request never reaches the API. "
+                "Use a JSON object (Python dict) for a wrong-type object test; retain rejection/no-mutation assertions."
+            )
+        elif "is not JSON serializable" in summary:
+            item["root_cause_hint"] = (
+                "This is a response serialization failure, not evidence that raising ValueError is wrong. "
+                "Inspect the application traceback and JSONResponse content. Pydantic error dictionaries "
+                "can contain exception objects in ctx. Prefer FastAPI's default validation exception handler "
+                "when the requirement does not need customization, or jsonable_encoder on custom error data. "
+                "Keep validation exceptions; never replace raise ValueError(message) with raise message."
+            )
+        if "TestClient' object is not callable" in summary:
+            item["fixture_hint"] = (
+                "A fixture injected into the test is already a TestClient instance. Use client.post(...), "
+                "not client().post(...). Preserve concurrent requests and exact success/rejection counts."
+            )
+        result.append(item)
+    expanded = []
+    for item in result:
+        nodes = list(dict.fromkeys(re.findall(r"(?m)^FAILED\s+(tests/\S+)", item.get("summary", ""))))
+        if nodes:
+            for node in nodes[:30]:
+                expanded.append(
+                    {
+                        **item,
+                        "test_nodeid": node,
+                        "summary": "See verification_reports for this failed test's traceback.",
+                    }
+                )
+        else:
+            expanded.append(item)
+    expanded.extend(candidate_hazards(files))
+    # Do not silently omit failures beyond the structured repair contract.
+    if len(expanded) > 40:
+        raise GateError("Too many distinct repair findings; human review required")
+    for index, item in enumerate(expanded):
+        item["finding_id"] = f"F-{index + 1}"
+    return expanded
+
+
+@guarded
+def live_repair(request: dict) -> dict:
+    context = request["context"]
+    if context["profile"] != profile() or context["image"] != image_id():
+        raise GateError("Execution policy or image changed; approve a new run")
+    with GitHub() as gh:
+        gh.fresh(context)
+    feedback = repair_feedback(request["failures"], request["files"])
+    value, usage = Model().complete(
+        "implementer",
+        prompts.get_prompt("repair_python").instructions
+        if adapter(context["profile"]) != NODE
+        else (prompts.get_prompt("repair_node").instructions + guidance(context["profile"])),
+        {
+            **model_context(context, request["files"]),
+            "failures": feedback,
+            "verification_reports": request["failures"],
+            "protected_tests": sorted(request["protected_tests"]),
+            "output_schema": RepairChanges.model_json_schema(),
+        },
+    )
+    try:
+        changes = RepairChanges.model_validate(value)
+        validate_repair(changes, len(feedback))
+        protected = set(context["files"]) | set(request["protected_tests"])
+        for change in changes.files:
+            suppressions = r"(?m)(?:#|//).*?(?:noqa|ruff:|type:\s*ignore|@ts-ignore|@ts-nocheck|@ts-expect-error|eslint-disable)"
+            previous = set(re.findall(suppressions, request["files"].get(change.path, "")))
+            if set(re.findall(suppressions, change.content)) - previous:
+                raise GateError("Repair cannot add lint or type-check suppressions")
+            if is_test(change.path, adapter(context["profile"])) and change.path in protected:
+                raise GateError("Repair cannot modify baseline or independent tests")
+        # Validate paths and protected source/config boundaries against the original baseline,
+        # then overlay only validated replacements on the complete current candidate.
+        apply_changes(context["files"], changes, "implementer")
+        files = {**request["files"], **{f.path: f.content for f in changes.files}}
+        if sum(len(c.encode()) for c in files.values()) > 240000:
+            raise GateError("Repaired candidate exceeds pilot size limit")
+        return {
+            "files": files,
+            "usage": usage,
+            "diagnosis": changes.diagnosis,
+            "addressed_findings": changes.addressed_findings,
+        }
+    except (ValidationError, GateError) as exc:
+        diagnostics.failure(exc)
+        return {"error": "Repair output violates the schema or protected-file policy", "usage": usage}
+
+
+@guarded
+def live_test_repair(request: dict) -> dict:
+    context = request["context"]
+    if adapter(context["profile"]) == NODE:
+        raise GateError("Node acceptance tests are immutable; correct the ticket in a newly reviewed run")
+    if context["profile"] != profile() or context["image"] != image_id():
+        raise GateError("Execution policy or image changed; approve a new run")
+    allowed = set(request["protected_tests"]) - set(context["files"])
+    if not request["failures"] or any(
+        f.get("path") not in allowed or not f.get("code") for f in request["failures"]
+    ):
+        raise GateError("Test repair requires explicit lint findings in its own generated files")
+    feedback = [{**f, "finding_id": f"F-{i + 1}"} for i, f in enumerate(request["failures"])]
+    value, usage = Model().complete(
+        "test_author",
+        prompts.get_prompt("test_repair").instructions,
+        {
+            **model_context(context, request["files"]),
+            "failures": feedback,
+            "editable_files": sorted(allowed),
+            "output_schema": RepairChanges.model_json_schema(),
+        },
+    )
+    try:
+        changes = RepairChanges.model_validate(value)
+        validate_repair(changes, len(feedback))
+        validate_acceptance_repair(request["files"], changes, allowed, request["failures"])
+        files = {**request["files"], **{f.path: f.content for f in changes.files}}
+        if sum(len(c.encode()) for c in files.values()) > 240000:
+            raise GateError("Repaired candidate exceeds pilot size limit")
+        return {"files": files, "usage": usage, "diagnosis": changes.diagnosis}
+    except (ValidationError, GateError) as exc:
+        diagnostics.failure(exc)
+        return {
+            "error": "Acceptance repair exceeded the permitted lint-only edits; human review required",
+            "usage": usage,
+        }
+
+
+@guarded
+def live_seal(request: dict) -> dict:
+    with GitHub() as gh:
+        gh.fresh(request["context"])
+        changed = {p: c for p, c in request["files"].items() if request["context"]["files"].get(p) != c}
+        if not changed:
+            raise GateError("No changes produced")
+        return {
+            "candidate": gh.commit(
+                request["context"]["base"], changed, request["run_id"], request["timestamp"]
+            )
+        }
+
+
+@guarded
+def live_tests(request: dict) -> dict:
+    if request["context"]["image"] != image_id():
+        raise GateError("Sandbox image differs from the approved plan")
+    evidence = verify(request["files"], request["context"]["files"], request["candidate"])
+    enforce_baseline_evidence(evidence, request["context"].get("baseline", []))
+    if not new_tests_collected(request["files"], request["context"]["files"], evidence):
+        for item in evidence:
+            if item["kind"] == "unit_tests":
+                item["status"] = "failed"
+                item["collection_error"] = "One or more generated test files collected no tests."
+                # Keep the import/collection traceback: it is the cause, not an empty suite.
+                item["summary"] = (item.get("summary", "") + "\n" + item["collection_error"]).strip()
+    return {"evidence": evidence}
+
+
+@guarded
+def live_review(request: dict) -> dict:
+    kind = request["kind"]
+    if kind not in {"code_review", "security_review"}:
+        raise GateError("Unknown review role")
+    review_context = dict(request["context"])
+    if review_context.get("retrieval_enabled"):
+        review_context["base"] = {"sha": request["candidate"]}
+        review_context["files"] = request["files"]
+        review_context["retrieval_required_paths"] = [
+            p for p, c in request["files"].items() if c != request["context"]["files"].get(p)
+        ]
+    value, usage = Model().complete(
+        kind,
+        prompts.get_prompt(kind).instructions,
+        {
+            **model_context(review_context, request["files"]),
+            "baseline_source": {
+                p: c
+                for p, c in request["context"]["files"].items()
+                if p != "uv.lock" and c != request["files"].get(p)
+            },
+            "output_schema": Review.model_json_schema(),
+        },
+    )
+    try:
+        review = Review.model_validate(value)
+        if len(review.criteria) != len(request["context"]["criteria"]):
+            raise GateError("Review did not assess every acceptance criterion")
+    except (ValidationError, GateError) as exc:
+        diagnostics.failure(exc)
+        # A completed provider call is chargeable even if its evidence is invalid.
+        # Preserve usage and an explicit inconclusive result; never accept it as a pass.
+        return {
+            "evidence": {
+                "kind": kind,
+                "candidate": request["candidate"],
+                "tests": None,
+                "status": "inconclusive",
+                "summary": "Reviewer returned invalid or incomplete evidence.",
+                "findings": [],
+                "advisories": [],
+                "criteria": [],
+                "reviewer": usage,
+            },
+            "usage": usage,
+        }
+    if review.findings and review.status == "passed":
+        review.status = "failed"
+    return {
+        "evidence": {
+            **review.model_dump(),
+            "kind": kind,
+            "candidate": request["candidate"],
+            "tests": None,
+            "reviewer": usage,
+        },
+        "usage": usage,
+    }
+
+
+@guarded
+def live_publish(request: dict) -> dict:
+    validate_run_configuration(request["context"]["model_config"])
+    if request["context"]["profile"] != profile() or request["context"]["image"] != image_id():
+        raise GateError("Execution policy or image changed; publication blocked")
+    if not verify_evidence(request["evidence"], request["candidate"]):
+        raise GateError("Required candidate-bound evidence is missing or failed")
+    context = request["context"]
+    if context.get("recovery"):
+        from .task_contracts import approval_digest
+
+        if approval_digest(context) != request["plan_digest"]:
+            raise GateError("Recovery plan approval does not match this candidate context")
+    body = (
+        "Created by **SDLC Studio's live workflow**, not a simulation.\n\n"
+        f"Run: `{request['run_id']}`\n\nCandidate: `{request['candidate']}`\n\n"
+        f"Base: `{context['base']['sha']}`\n\nApproved plan: `{request['plan_digest']}`\n\n"
+        "## Requirement\n"
+        + context["requirement"]
+        + "\n\n## Acceptance criteria\n"
+        + "\n".join("- " + c for c in context["criteria"])
+        + "\n\n## Verification\n"
+        + "\n".join(
+            f"- {e['kind']}: {e['status']}" + (f" ({e['tests']} tests)" if e.get("tests") is not None else "")
+            for e in request["evidence"]
+        )
+        + "\n\nIndependent agent calls are advisory reviews, not human GitHub approvals. "
+        "GitHub CI and human review are still required. No automatic merge or deployment. "
+        "Container reports are for this cooperative pilot, not hardened hostile-code attestation."
+    )
+    with GitHub() as gh:
+        if context.get("recovery"):
+            from ..prs.recovery import publish
+
+            return publish(gh, context, request["candidate"])
+        return gh.publish(context, request["candidate"], request["run_id"], request["title"], body)
+
+
+@guarded
+def live_merge_capability(request):
+    from .merge import capability
+
+    return capability()
+
+
+@guarded
+def live_merge_check(request):
+    from .merge import check_merge
+
+    return check_merge(request)
+
+
+@guarded
+def live_merge_execute(request):
+    from .merge import execute_merge
+
+    return execute_merge(request)

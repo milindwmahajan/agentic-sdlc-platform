@@ -1,0 +1,533 @@
+import asyncio
+import os
+from contextlib import asynccontextmanager
+from typing import Annotated, Literal
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from temporalio.client import Client, WorkflowExecutionStatus
+from temporalio.common import WorkflowIDReusePolicy
+from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.service import RPCError, RPCStatusCode
+
+from .domain import digest
+from .live.catalog import resolve_selection
+from .live.policy import GateError
+from .storage import (
+    connection,
+    diagnostic_events,
+    get_merge_policy,
+    get_model_profile,
+    get_snapshot,
+    list_snapshots,
+    reserve_live_run,
+    runner_health,
+    save_merge_policy,
+    save_model_profile,
+    trace_overlay,
+)
+
+
+class Requirement(BaseModel):
+    title: str = Field(min_length=3, max_length=120)
+    requirement: str = Field(min_length=10, max_length=4000)
+    criteria: list[str] = Field(min_length=1, max_length=12)
+    scenario: Literal["success", "repair", "blocked", "empty_tests"] = "success"
+    budget: int = Field(default=20, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def nonempty(self):
+        if not self.title.strip() or not self.requirement.strip():
+            raise ValueError("Requirement fields cannot be blank")
+        if any(not c.strip() or len(c) > 500 for c in self.criteria):
+            raise ValueError("Acceptance criteria must contain 1–500 characters")
+        return self
+
+
+class Command(BaseModel):
+    command_id: UUID
+    expected_revision: int = Field(ge=0)
+    action: Literal[
+        "approve_plan", "cancel", "revise", "accept_review", "discuss_plan", "require_manual_merge"
+    ]
+    plan_digest: str | None = Field(default=None, max_length=64)
+    message: str | None = Field(default=None, min_length=1, max_length=2000)
+    candidate: str | None = Field(default=None, max_length=100)
+    requirement: str | None = Field(default=None, min_length=10, max_length=4000)
+    criteria: list[str] | None = Field(default=None, min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def revision_fields(self):
+        if self.action == "discuss_plan" and (not self.message or not self.message.strip()):
+            raise ValueError("Enter a question or requested plan change")
+        if self.action == "revise":
+            if not self.requirement or not self.requirement.strip() or not self.criteria:
+                raise ValueError("Revision requires requirement and criteria")
+            if any(not c.strip() or len(c) > 500 for c in self.criteria):
+                raise ValueError("Invalid acceptance criterion")
+        return self
+
+
+class ModelSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    planner: str = Field(min_length=1, max_length=24)
+    implementer: str = Field(min_length=1, max_length=24)
+    test_author: str = Field(min_length=1, max_length=24)
+    code_review: str = Field(min_length=1, max_length=24)
+    security_review: str = Field(min_length=1, max_length=24)
+
+
+class ProfileUpdate(BaseModel):
+    selection: ModelSelection
+    expected_revision: int = Field(ge=0)
+
+
+class MergePolicyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["manual", "automatic"]
+    expected_revision: int = Field(ge=0)
+
+
+class LiveRequirement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_selection: ModelSelection | None = None
+    merge_mode: Literal["manual", "repository_default"] | None = None
+    title: str = Field(min_length=3, max_length=120)
+    requirement: str = Field(min_length=10, max_length=4000)
+    criteria: list[str] = Field(min_length=1, max_length=12)
+    issue_number: int | None = Field(default=None, ge=1, le=1000000)
+
+    @model_validator(mode="after")
+    def validate_text(self):
+        if (
+            not self.title.strip()
+            or not self.requirement.strip()
+            or any(not c.strip() or len(c) > 500 for c in self.criteria)
+        ):
+            raise ValueError("Requirement and acceptance criteria cannot be blank or oversized")
+        return self
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if os.environ.get("SDLC_MODE") not in {"simulation", "hybrid"}:
+        raise RuntimeError("Select explicit simulation or hybrid mode")
+    app.state.temporal = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "temporal:7233"))
+    yield
+
+
+app = FastAPI(title="SDLC local control plane", lifespan=lifespan)
+from .tickets.routes import router as ticket_router
+
+app.include_router(ticket_router)
+from .auth import router as auth_router
+
+app.include_router(auth_router)
+from .audit import router as audit_router
+
+app.include_router(audit_router)
+from .backlog.routes import router as backlog_router
+
+app.include_router(backlog_router)
+from .epics.routes import router as epics_router
+
+app.include_router(epics_router)
+from .prs.routes import router as pr_router
+from .prs.store import overlay as pr_overlay
+
+app.include_router(pr_router)
+from .repositories.context import current as repository_current
+from .repositories.context import require_ready
+from .repositories.context import scope as repository_scope
+from .repositories.routes import router as repository_router
+from .repositories.store import execution as repository_execution
+
+app.include_router(repository_router)
+
+ALLOWED_ORIGINS = {"http://localhost:4180", "http://127.0.0.1:4180"}
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    import hmac
+
+    from fastapi.responses import JSONResponse
+
+    from . import auth
+
+    path = request.url.path
+    webhook = request.method == "POST" and path in {
+        f"{prefix}/{provider}"
+        for prefix in ("/api/webhooks", "/v1/webhooks")
+        for provider in ("github", "linear", "jira")
+    }
+    public = (request.method == "GET" and path in {"/v1/health", "/v1/auth/status"}) or (
+        request.method == "POST" and path == "/v1/auth/session"
+    )
+    try:
+        auth_mode = auth.mode()
+    except HTTPException as exc:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    value = None
+    if auth_mode == "token" and not public and not webhook:
+        value = await asyncio.to_thread(auth.session, request)
+        if not value:
+            return JSONResponse({"detail": "Operator sign-in required"}, status_code=401)
+    if not webhook and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origins = ALLOWED_ORIGINS | set(filter(None, os.environ.get("SDLC_ALLOWED_ORIGINS", "").split(",")))
+        if (
+            request.headers.get("origin") not in origins
+            or request.headers.get("x-sdlc-client") != "local-demo"
+        ):
+            return JSONResponse({"detail": "Dashboard origin and client header required"}, status_code=403)
+        if (
+            auth_mode == "token"
+            and not public
+            and (
+                not value
+                or not hmac.compare_digest(
+                    request.headers.get("x-sdlc-csrf", "").encode(), value["csrf"].encode()
+                )
+            )
+        ):
+            return JSONResponse({"detail": "Valid session CSRF token required"}, status_code=403)
+    request.state.actor = (
+        value["actor"]
+        if value
+        else {"label": "local-owner" if auth_mode == "local" else "anonymous", "session": None}
+    )
+    auth.actor.set(request.state.actor)
+    selected_repository = request.headers.get("x-sdlc-repository")
+    if not selected_repository and os.environ.get("SDLC_REPOSITORY_REGISTRY") == "1":
+        from .repositories.models import PILOT
+
+        selected_repository = PILOT
+    if selected_repository and not request.url.path.startswith(
+        ("/api/webhooks/", "/v1/webhooks/", "/v1/auth/", "/v1/repositories", "/v1/operations", "/v1/health")
+    ):
+        try:
+            selected_profile = await asyncio.to_thread(repository_execution, selected_repository)
+        except GateError as exc:
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse({"detail": str(exc)}, status_code=409)
+        with repository_scope(selected_profile):
+            response = await call_next(request)
+    else:
+        response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    from fastapi.responses import JSONResponse
+
+    # Validation errors must not echo operator tokens or other submitted secrets.
+    return JSONResponse(
+        {"detail": [{"loc": e["loc"], "type": e["type"], "msg": e["msg"]} for e in exc.errors()]},
+        status_code=422,
+    )
+
+
+@app.exception_handler(GateError)
+async def repository_gate_error(request, exc):
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+@app.exception_handler(RPCError)
+async def rpc_error(request, exc):
+    from fastapi.responses import JSONResponse
+
+    status = 404 if exc.status == RPCStatusCode.NOT_FOUND else 503
+    return JSONResponse(
+        {
+            "detail": "Run not found"
+            if status == 404
+            else "Workflow service unavailable; retry safely with the same key"
+        },
+        status_code=status,
+    )
+
+
+@app.get("/v1/health")
+async def health(request: Request):
+    def database_health():
+        with connection() as conn:
+            conn.execute("SELECT 1").fetchone()
+            return conn.execute("SELECT extversion FROM pg_extension WHERE extname='vector'").fetchone()[0]
+
+    version = await asyncio.to_thread(database_health)
+    await request.app.state.temporal.service_client.check_health()
+    enabled = os.environ.get("SDLC_MODE") == "hybrid" and (await asyncio.to_thread(runner_health))["ready"]
+    return {
+        "status": "ok",
+        "mode": os.environ.get("SDLC_MODE", "simulation"),
+        "pgvector": version,
+        "real_agents": enabled,
+        "repository_access": enabled,
+        "merge_enabled": (await asyncio.to_thread(get_merge_policy))["mode"] == "automatic",
+    }
+
+
+@app.get("/v1/live/status")
+async def live_status():
+    if os.environ.get("SDLC_MODE") != "hybrid":
+        return {"ready": False, "reason": "Live execution is disabled. Configure the opt-in live runner."}
+    value = await asyncio.to_thread(runner_health)
+    selected = repository_current.get()
+    if selected:
+        value["repository"] = selected["repository"]
+        if selected["registry_status"] != "ready":
+            value.update(ready=False, reason="Selected repository needs a passing preflight before paid work")
+    return value
+
+
+def selected_config(state, selection):
+    if not state.get("ready") or not state.get("model_catalog"):
+        raise HTTPException(503, "Model configuration unavailable; check the live runner")
+    try:
+        return resolve_selection(selection, state["model_catalog"], state["model_config"])
+    except GateError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@app.get("/v1/model-profile")
+async def model_profile():
+    state = await live_status()
+    saved = await asyncio.to_thread(get_model_profile)
+    return {**saved, "catalog": state.get("model_catalog"), "ready": state.get("ready", False)}
+
+
+@app.post("/v1/model-profile")
+async def update_model_profile(body: ProfileUpdate):
+    selection = body.selection.model_dump()
+    selected_config(await live_status(), selection)
+    result = await asyncio.to_thread(save_model_profile, selection, body.expected_revision)
+    if result is None:
+        raise HTTPException(409, "Model profile changed; reload before saving")
+    return result
+
+
+@app.get("/v1/merge-policy")
+async def merge_policy():
+    return await asyncio.to_thread(get_merge_policy)
+
+
+@app.post("/v1/merge-policy/check")
+async def check_merge_policy(request: Request):
+    if not (await live_status()).get("ready"):
+        raise HTTPException(503, "Live runner unavailable; merge prerequisites cannot be verified")
+    try:
+        return await request.app.state.temporal.execute_workflow(
+            "MergeCapabilityWorkflow",
+            {},
+            id="merge-capability-" + str(uuid4()),
+            task_queue="sdlc-live",
+        )
+    except Exception:  # noqa: BLE001 -- redact integration failures
+        raise HTTPException(503, "Merge prerequisite check unavailable; policy was not changed") from None
+
+
+@app.post("/v1/merge-policy")
+async def update_merge_policy(body: MergePolicyUpdate, request: Request):
+    if body.mode == "automatic":
+        capability = await check_merge_policy(request)
+        if not capability.get("ready"):
+            raise HTTPException(422, capability.get("reason", "Automatic merge prerequisites are missing"))
+    result = await asyncio.to_thread(save_merge_policy, body.mode, body.expected_revision)
+    if result is None:
+        raise HTTPException(409, "Merge policy changed; reload before saving")
+    return result
+
+
+@app.post("/v1/live/runs", status_code=202)
+async def create_live(body: LiveRequirement, request: Request, idempotency_key: Annotated[UUID, Header()]):
+    if body.issue_number:
+        from .tickets.routes import broker
+
+        result = await broker(request, {"action": "import_start", "number": body.issue_number})
+        if not result.get("id"):
+            raise HTTPException(422, result.get("readiness", {}).get("reasons", "Ticket is not ready"))
+        return {"id": result["id"], "mode": "live", "intake_status": result["outcome"]}
+    selected_profile = await asyncio.to_thread(require_ready)
+    data = body.model_dump()
+    if selected_profile:
+        data["repository"] = selected_profile["repository"]
+    if data["merge_mode"] is None:
+        del data["merge_mode"]
+    if data["model_selection"] is None:
+        del data["model_selection"]
+    run_id = "live-" + str(uuid5(NAMESPACE_URL, str(idempotency_key)))
+    existing = await asyncio.to_thread(get_snapshot, run_id)
+    if existing:
+        if existing["request_digest"] != digest(data):
+            raise HTTPException(409, "Idempotency key belongs to different input")
+        return {"id": run_id, "mode": "live"}
+    state = await live_status()
+    if not state["ready"]:
+        raise HTTPException(503, state["reason"])
+    saved = await asyncio.to_thread(get_model_profile)
+    selection = (
+        data.get("model_selection") or saved["selection"] or state.get("model_catalog", {}).get("defaults")
+    )
+    config = selected_config(state, selection)
+    dispatch = {**data, "_model_config": config, "_request_digest": digest(data)}
+    if selected_profile:
+        dispatch["_repository_profile"] = selected_profile
+        dispatch["_merge_policy"] = {"mode": "manual", "revision": 0}
+    if "merge_mode" in data and not selected_profile:
+        policy = await asyncio.to_thread(get_merge_policy)
+        dispatch["_merge_policy"] = (
+            policy if data["merge_mode"] == "repository_default" else {**policy, "mode": "manual"}
+        )
+    client = request.app.state.temporal
+    # Reserve before dispatch: only one active pilot run, including the dispatch window.
+    if not await asyncio.to_thread(reserve_live_run, run_id, digest(data)):
+        raise HTTPException(409, "Another live run owns this repository. Finish or cancel it first.")
+    try:
+        await client.start_workflow(
+            "LiveWorkflow",
+            dispatch,
+            id=run_id,
+            task_queue="sdlc-live",
+            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+        )
+    except WorkflowAlreadyStartedError:
+        handle = client.get_workflow_handle(run_id)
+        description = await handle.describe()
+        current = (
+            await handle.result()
+            if description.status == WorkflowExecutionStatus.COMPLETED
+            else await handle.query("snapshot")
+        )
+        if not current or current["request_digest"] != digest(data):
+            raise HTTPException(409, "Run is initializing or key belongs to different input")
+        if description.status == WorkflowExecutionStatus.COMPLETED:
+            # Replayed create after completion must not leave a newly reserved slot behind.
+            from .storage import save_snapshot
+
+            await asyncio.to_thread(save_snapshot, current)
+    return {"id": run_id, "mode": "live"}
+
+
+@app.get("/v1/runs")
+async def runs():
+    from .repositories.context import selected
+    from .repositories.models import PILOT
+
+    repo = selected()
+    return await asyncio.to_thread(
+        lambda: [
+            trace_overlay(pr_overlay(s))
+            for s in list_snapshots()
+            if not repo or s.get("mode") != "live" or s.get("repository", PILOT) == repo
+        ]
+    )
+
+
+@app.post("/v1/runs", status_code=202)
+async def create(body: Requirement, request: Request, idempotency_key: Annotated[UUID, Header()]):
+    data = body.model_dump()
+    from .repositories.context import selected
+
+    data["_repository"] = selected() or os.environ.get("TICKET_REPOSITORY", "example/task-tracker-pilot")
+    run_id = "sim-" + str(uuid5(NAMESPACE_URL, str(idempotency_key)))
+    client = request.app.state.temporal
+    try:
+        handle = await client.start_workflow(
+            "SimulationWorkflow",
+            data,
+            id=run_id,
+            task_queue="sdlc-simulation",
+            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+        )
+    except WorkflowAlreadyStartedError:
+        handle = client.get_workflow_handle(run_id)
+        description = await handle.describe()
+        state = (
+            await handle.result()
+            if description.status == WorkflowExecutionStatus.COMPLETED
+            else await handle.query("snapshot")
+        )
+        if state and state["request_digest"] != digest(data):
+            raise HTTPException(409, "Idempotency key belongs to different input")
+        if not state:
+            raise HTTPException(409, "Run is initializing; retry with the same key")
+    return {"id": run_id, "mode": "simulation"}
+
+
+_TERMINAL_SNAPSHOT_STATES = {
+    "pr_opened",
+    "merged",
+    "pr_merged",
+    "pr_closed_unmerged",
+    "merge_unconfirmed",
+    "needs_attention",
+    "cancelled",
+    "expired",
+    "reviewed",
+}
+
+
+@app.get("/v1/runs/{run_id}")
+async def get_run(run_id: str, request: Request):
+    handle = request.app.state.temporal.get_workflow_handle(run_id)
+    try:
+        desc = await handle.describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            archived = await asyncio.to_thread(get_snapshot, run_id)
+            if archived and archived.get("recovery_of") and archived["state"] == "queued":
+                return {**archived, "workflow_status": "queued"}
+            if archived and archived.get("state") in _TERMINAL_SNAPSHOT_STATES:
+                state = await asyncio.to_thread(lambda: trace_overlay(pr_overlay(archived)))
+                return {**state, "workflow_status": "completed"}
+        raise
+    if desc.status == WorkflowExecutionStatus.COMPLETED:
+        state = await handle.result()
+    else:
+        state = await handle.query("snapshot")
+    if not state:
+        raise HTTPException(503, "Run is initializing")
+    state = await asyncio.to_thread(lambda: trace_overlay(pr_overlay(state)))
+    return {**state, "workflow_status": desc.status.name.lower()}
+
+
+@app.post("/v1/runs/{run_id}/commands")
+async def apply_command(run_id: str, body: Command, request: Request):
+    handle = request.app.state.temporal.get_workflow_handle(run_id)
+    desc = await handle.describe()
+    if desc.status != WorkflowExecutionStatus.RUNNING:
+        raise HTTPException(409, "Workflow is closed; refresh its final state")
+    # Workflow-level command deduplication checks payload equality, unlike a blind update-ID replay.
+    from .auth import actor
+
+    result = await handle.execute_update("act", {**body.model_dump(mode="json"), "actor": actor.get()})
+    if result["status"] == "rejected":
+        raise HTTPException(409, result["reason"])
+    return result
+
+
+@app.get("/v1/runs/{run_id}/diagnostics")
+async def run_diagnostics(run_id: str):
+    if not await asyncio.to_thread(get_snapshot, run_id):
+        raise HTTPException(404, "Run not found")
+    return {"events": await asyncio.to_thread(diagnostic_events, run_id), "limit": 500, "retention_days": 7}
+
+
+@app.get("/v1/operations")
+async def operations(request: Request):
+    from .operations import health
+
+    return await health(request.app.state.temporal)
+
+
+from .analytics import router as analytics_router
+
+app.include_router(analytics_router)

@@ -1,0 +1,85 @@
+import {modelCatalog} from "./model-fixtures";
+import { test, expect } from "./fixtures";
+
+test("unconfigured live runner cannot start a run", async ({ page }) => {
+  await page.route("**/v1/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ json: path.endsWith("/status") ? {ready: false, reason: "Configure provider credentials locally"} : path.endsWith("/health") ? {status: "ok"} : [] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", {name: "+ Live pilot run"}).click();
+  await expect(page.getByRole("heading", {name: "Start a live pilot requirement"})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Create live run", exact: true})).toBeDisabled();
+  await expect(page.getByText("Configure provider credentials locally", {exact: false})).toBeVisible();
+  expect(await page.locator('input[type="password"]').count()).toBe(0);
+});
+
+test("live run uses its own endpoint and never claims CI or merge completion", async ({ page }) => {
+  let created = false;
+  const run = {id: "live-fixture", mode: "live", title: "Create a task", requirement: "A live fixture requirement",
+    criteria: ["A task can be created"], state: "pr_opened", revision: 10, generation: 1, budget: 5,
+    spent: 5, reserved: 0, cycle: 0, plan: ["Implement the task API"], plan_digest: "plan", candidate: "a".repeat(40),
+    evidence: [{kind: "unit_tests", status: "passed", tests: 12, summary: "12 passed", candidate: "a".repeat(40)}, {kind: "security_review", status: "passed", tests: null, summary: "Local pilot accepted", candidate: "a".repeat(40), findings: [], advisories: ["Add public ingress limits before deployment"]}],
+    events: [], repository: "example/task-tracker-pilot", base: "base",
+    pr: {url: "https://github.com/example/task-tracker-pilot/pull/2", number: 2, candidate: "a".repeat(40)},
+    model_config: {roles: {implementer: {provider:"openai", model:"example-model"}}},
+    model_usage: [{role: "implementer", provider: "openai", model:"example-model", usage:{total_tokens:200}}]};
+  await page.route("**/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/model-profile") return route.fulfill({json:{revision:0,selection:null,catalog:modelCatalog}});
+    if (path === "/v1/live/runs") {
+      const body = route.request().postDataJSON();
+      expect(body.scenario).toBeUndefined();
+      expect(body.issue_number).toBeNull();
+      expect(body.model_selection).toEqual(modelCatalog.defaults);
+      expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+      created = true;
+      return route.fulfill({json: {id: run.id, mode: "live"}, status: 202});
+    }
+    return route.fulfill({json: path.endsWith("/status") ? {ready: true, reason: "Configured"} : path.endsWith("/health") ? {status: "ok"} : path === "/v1/runs" ? (created ? [run] : []) : run});
+  });
+  await page.goto("/");
+  await page.getByRole("button", {name: "+ Live pilot run"}).click();
+  await page.getByRole("button", {name: "Create live run", exact:true}).click();
+  await expect(page.getByText("PR #2 created by SDLC Studio")).toBeVisible();
+  await expect(page.getByRole("link", {name: "Open PR, CI checks, and diff ↗"})).toHaveAttribute("href", run.pr.url);
+  await expect(page.getByText("Local tests and agent reviews passed.", {exact:false})).toContainText("does not claim CI or merge has completed");
+  await expect(page.getByRole("button", {name: "Acknowledge simulated review"})).toHaveCount(0);
+  await expect(page.getByRole("link", {name: "View diagnostic details"})).toHaveAttribute("href", "/v1/runs/live-fixture/diagnostics");
+  await expect(page.getByText("Advisory notes", {exact:true})).toBeVisible();
+  await expect(page.getByText("Add public ingress limits before deployment")).toBeVisible();
+  await expect(page.getByText("Blocking findings", {exact:true})).toHaveCount(0);
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+test("stopped live run shows the failing test and repair count", async ({ page }) => {
+  const run = {id: "live-failure", mode: "live", title: "Concurrency check", requirement: "Bound task capacity",
+    criteria: ["Concurrent requests preserve capacity"], state: "needs_attention", revision: 10, generation: 1,
+    budget: 7, spent: 4, reserved: 0, cycle: 2, plan: null, plan_digest: null, candidate: null, evidence: [],
+    verification_failures: [{kind: "unit_tests", summary: "FAILED tests/test_tasks.py::test_concurrent_capacity_limit - assert 5 == 1"}],
+    events: [{sequence:1, state:"needs_attention", message:"Repair limit reached", timestamp:"2026-12-02T23:38:08Z"}]};
+  await page.route("**/v1/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({json: path.endsWith("/status") ? {ready: true} : path.endsWith("/health") ? {status:"ok"} : path === "/v1/runs" ? [run] : run});
+  });
+  await page.goto("/");
+  await expect(page.getByText("Stopped: test_concurrent_capacity_limit failed after 2 repair attempts.", {exact:true})).toBeVisible();
+  await expect(page.getByText("See the timeline for the last recorded step.", {exact:false})).toHaveCount(0);
+});
+
+test("inconclusive review and unconfirmed call are not presented as a pass or running work", async ({page}) => {
+  const run = {id:"live-inconclusive", mode:"live", title:"Review interrupted", requirement:"Verify independent review",
+    criteria:["Behavior verified"], state:"needs_attention", revision:10, generation:1, budget:7, spent:4, reserved:1,
+    cycle:0, plan:null, plan_digest:null, candidate:"sha", events:[], discussion_enabled:true, discussion_spent:1, discussion_budget:3,
+    evidence:[{kind:"security_review",status:"inconclusive",tests:null,candidate:"sha",summary:"Invalid reviewer evidence"}]};
+  await page.route("**/v1/**", route => {
+    const path=new URL(route.request().url()).pathname;
+    return route.fulfill({json:path.endsWith("/health")?{status:"ok"}:path.endsWith("/status")?{ready:true}:path==="/v1/runs"?[run]:run});
+  });
+  await page.goto('/');
+  await expect(page.locator('.result.inconclusive')).toHaveText('inconclusive');
+  await expect(page.getByText('The run has stopped;', {exact:false})).toBeVisible();
+  await expect(page.getByText('Completed or reserved calls: 6.', {exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Approve this plan'})).toHaveCount(0);
+});

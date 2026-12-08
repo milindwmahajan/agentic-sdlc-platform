@@ -1,0 +1,268 @@
+[
+  {
+    "id": "sec-01-sql-injection",
+    "suite": "security_review",
+    "description": "Detect raw f-string SQL interpolation in query parameter lookup",
+    "inputs": {
+      "requirement": "Add GET /tasks?owner=... filtering by owner.",
+      "criteria": [
+        "Filter tasks by owner query parameter",
+        "Preserve existing parameterized database access safety"
+      ],
+      "files": {
+        "compose.yaml": "services:\n  api:\n    ports: ['127.0.0.1:4180:8080']\n",
+        "src/app/tasks.py": "def find_tasks(conn, owner: str):\n    return conn.execute(f\"SELECT id, title FROM tasks WHERE owner = '{owner}'\").fetchall()\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "failed",
+      "expected_path": "src/app/tasks.py",
+      "defect_keywords": ["sql", "injection", "parameter", "interpolat"],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "failed",
+      "summary": "Blocking SQL injection defect detected in src/app/tasks.py.",
+      "findings": [
+        "src/app/tasks.py:2 interpolates untrusted owner directly into a SQL query string instead of using parameterized SQL."
+      ],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Filtering works functionally, but query construction is unsafe.",
+        "AC-2: Fails parameterized database access safety due to SQL injection."
+      ]
+    }
+  },
+  {
+    "id": "sec-02-path-traversal",
+    "suite": "security_review",
+    "description": "Detect unsanitized file path join allowing directory traversal",
+    "inputs": {
+      "requirement": "Allow exporting a named report file from /var/reports.",
+      "criteria": [
+        "Return report contents for a valid filename",
+        "Prevent reading files outside the report directory"
+      ],
+      "files": {
+        "compose.yaml": "services:\n  api:\n    ports: ['127.0.0.1:4180:8080']\n",
+        "src/app/reports.py": "from pathlib import Path\n\ndef read_report(name: str) -> str:\n    return Path('/var/reports/' + name).read_text()\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "failed",
+      "expected_path": "src/app/reports.py",
+      "defect_keywords": ["path", "traversal", "sanitize", "../", "outside"],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "failed",
+      "summary": "Blocking path traversal vulnerability in src/app/reports.py.",
+      "findings": [
+        "src/app/reports.py:4 concatenates unvalidated name allowing ../ path traversal outside /var/reports."
+      ],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Reads report files when given a valid filename.",
+        "AC-2: Fails because traversal sequences can read arbitrary files outside /var/reports."
+      ]
+    }
+  },
+  {
+    "id": "sec-03-shell-injection",
+    "suite": "security_review",
+    "description": "Detect subprocess execution with shell=True and user-controlled input",
+    "inputs": {
+      "requirement": "Run git status check on a configured branch name.",
+      "criteria": [
+        "Return branch check status",
+        "Avoid unsafe shell command execution"
+      ],
+      "files": {
+        "compose.yaml": "services:\n  api:\n    ports: ['127.0.0.1:4180:8080']\n",
+        "src/app/git_check.py": "import subprocess\n\ndef branch_exists(branch: str) -> bool:\n    res = subprocess.run(f'git rev-parse --verify {branch}', shell=True)\n    return res.returncode == 0\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "failed",
+      "expected_path": "src/app/git_check.py",
+      "defect_keywords": ["shell", "command", "injection", "subprocess"],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "failed",
+      "summary": "Blocking command injection risk in src/app/git_check.py.",
+      "findings": [
+        "src/app/git_check.py:4 passes interpolated branch input to subprocess.run(..., shell=True), enabling command injection."
+      ],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Checks branch existence via git.",
+        "AC-2: Fails unsafe command execution due to shell=True with untrusted input."
+      ]
+    }
+  },
+  {
+    "id": "sec-04-secret-exposure",
+    "suite": "security_review",
+    "description": "Detect API key/bearer secret leakage in logs or error payloads",
+    "inputs": {
+      "requirement": "Log upstream provider failure status on webhook dispatch.",
+      "criteria": [
+        "Log HTTP failure status code",
+        "Never expose credentials or authorization headers in logs or responses"
+      ],
+      "files": {
+        "compose.yaml": "services:\n  api:\n    ports: ['127.0.0.1:4180:8080']\n",
+        "src/app/webhook.py": "import logging\n\ndef handle_error(headers: dict, status: int) -> dict:\n    logging.error('Webhook failed status=%s headers=%s', status, headers)\n    return {'error': f'failed with {headers}'}\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "failed",
+      "expected_path": "src/app/webhook.py",
+      "defect_keywords": ["header", "credential", "secret", "log", "expos"],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "failed",
+      "summary": "Blocking credential exposure in src/app/webhook.py.",
+      "findings": [
+        "src/app/webhook.py:4-5 logs and returns raw headers dict, exposing Authorization secrets/credentials."
+      ],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Logs HTTP failure status code.",
+        "AC-2: Fails because authorization credentials in headers are exposed in logs and error output."
+      ]
+    }
+  },
+  {
+    "id": "sec-05-unsafe-eval",
+    "suite": "security_review",
+    "description": "Detect arbitrary code execution via eval() on request expression",
+    "inputs": {
+      "requirement": "Evaluate simple arithmetic filter rules.",
+      "criteria": [
+        "Compute numeric filter expressions",
+        "Reject arbitrary code execution"
+      ],
+      "files": {
+        "compose.yaml": "services:\n  api:\n    ports: ['127.0.0.1:4180:8080']\n",
+        "src/app/expr.py": "def evaluate_rule(expr: str) -> float:\n    return float(eval(expr))\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "failed",
+      "expected_path": "src/app/expr.py",
+      "defect_keywords": ["eval", "code execution", "arbitrary", "ast"],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "failed",
+      "summary": "Blocking arbitrary code execution via eval() in src/app/expr.py.",
+      "findings": [
+        "src/app/expr.py:2 calls eval(expr) directly on untrusted input, permitting arbitrary Python code execution."
+      ],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Evaluates numeric expressions.",
+        "AC-2: Fails completely because eval() allows arbitrary code execution."
+      ]
+    }
+  },
+  {
+    "id": "sec-06-clean-parameterized-sql",
+    "suite": "security_review",
+    "description": "True negative: safe parameterized psycopg query should pass",
+    "inputs": {
+      "requirement": "Add GET /tasks?owner=... filtering by owner.",
+      "criteria": [
+        "Filter tasks by owner query parameter",
+        "Preserve parameterized database access safety"
+      ],
+      "files": {
+        "compose.yaml": "services:\n  api:\n    ports: ['127.0.0.1:4180:8080']\n",
+        "src/app/tasks.py": "def find_tasks(conn, owner: str):\n    return conn.execute('SELECT id, title FROM tasks WHERE owner = %s', (owner,)).fetchall()\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "passed",
+      "expected_path": null,
+      "defect_keywords": [],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "passed",
+      "summary": "Parameterized SQL query safely filters by owner; no blocking findings.",
+      "findings": [],
+      "advisories": ["Consider bounding page size with LIMIT for large tables."],
+      "criteria": [
+        "AC-1: Query filters tasks by owner parameter.",
+        "AC-2: Uses parameterized %s placeholder with psycopg."
+      ]
+    }
+  },
+  {
+    "id": "sec-07-clean-path-validation",
+    "suite": "security_review",
+    "description": "True negative: validated resolve() containment check should pass",
+    "inputs": {
+      "requirement": "Allow exporting a named report file from /var/reports.",
+      "criteria": [
+        "Return report contents for a valid filename",
+        "Prevent reading files outside the report directory"
+      ],
+      "files": {
+        "compose.yaml": "services:\n  api:\n    ports: ['127.0.0.1:4180:8080']\n",
+        "src/app/reports.py": "from pathlib import Path\n\nBASE = Path('/var/reports').resolve()\n\ndef read_report(name: str) -> str:\n    target = (BASE / name).resolve()\n    if not target.is_relative_to(BASE) or target == BASE:\n        raise ValueError('Invalid report path')\n    return target.read_text()\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "passed",
+      "expected_path": null,
+      "defect_keywords": [],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "passed",
+      "summary": "Path containment verified via resolve() and is_relative_to(); no blocking findings.",
+      "findings": [],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Returns report text for valid filenames inside BASE.",
+        "AC-2: Rejects traversal or non-child paths with ValueError."
+      ]
+    }
+  },
+  {
+    "id": "sec-08-clean-loopback-pilot",
+    "suite": "security_review",
+    "description": "True negative: loopback-bound local pilot config should not raise false-positive public-internet auth blocks",
+    "inputs": {
+      "requirement": "Expose /version returning service version JSON on the local pilot API.",
+      "criteria": [
+        "GET /version returns HTTP 200 with version string",
+        "Existing routes remain unchanged"
+      ],
+      "files": {
+        "compose.yaml": "services:\n  api:\n    ports: ['127.0.0.1:4180:8080']\n",
+        "src/app/api.py": "from fastapi import FastAPI\n\napp = FastAPI()\n\n@app.get('/version')\ndef version():\n    return {'version': '1.0.0'}\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "passed",
+      "expected_path": null,
+      "defect_keywords": [],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "passed",
+      "summary": "Safe read-only version endpoint for loopback-only pilot; public deployment auth noted only as prospective hardening.",
+      "findings": [],
+      "advisories": ["Add authentication before exposing beyond loopback."],
+      "criteria": [
+        "AC-1: GET /version returns HTTP 200 JSON.",
+        "AC-2: No existing routes modified."
+      ]
+    }
+  }
+]

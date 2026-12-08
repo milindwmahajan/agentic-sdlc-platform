@@ -1,0 +1,111 @@
+name: agentic-sdlc
+x-platform: &platform
+  build:
+    context: .
+    dockerfile: services/platform/Dockerfile
+  environment:
+    DATABASE_URL: postgresql://sdlc_app:local-simulation-only@postgres:5432/sdlc
+    TEMPORAL_ADDRESS: temporal:7233
+    SDLC_MODE: simulation
+  networks: [control]
+  init: true
+  restart: unless-stopped
+  mem_limit: 512m
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_PASSWORD: local-bootstrap-only
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/compose/init-db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks: [control]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    mem_limit: 768m
+
+  temporal:
+    image: temporalio/auto-setup:1.29.1
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: temporal_service
+      POSTGRES_PWD: local-temporal-only
+      POSTGRES_SEEDS: postgres
+      SKIP_DB_CREATE: 'true'
+      ENABLE_ES: 'false'
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CLI_ADDRESS: temporal:7233
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [control]
+    healthcheck:
+      test: [CMD-SHELL, "temporal operator cluster health --address temporal:7233"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    mem_limit: 1536m
+
+  migrate:
+    <<: *platform
+    command: [python, -m, sdlc_platform.storage]
+    restart: 'no'
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *platform
+    env_file:
+      - path: .secrets/operator.env
+        required: false
+    depends_on:
+      temporal: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/v1/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    <<: *platform
+    command: [python, -m, sdlc_platform.worker]
+    healthcheck:
+      test: [CMD, python, -m, sdlc_platform.worker_health]
+      interval: 15s
+      timeout: 8s
+      retries: 6
+    depends_on:
+      temporal: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  dashboard:
+    build: ./apps/dashboard
+    ports: ['127.0.0.1:4180:8080']
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [control, edge]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/v1/health']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    mem_limit: 128m
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+networks:
+  edge: {}
+  control:
+    internal: true
+volumes:
+  postgres_data:

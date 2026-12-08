@@ -1,0 +1,16 @@
+import {csrfToken} from './Auth';
+// Each tab binds all API operations to its selected repository; secrets never enter the browser.
+export const defaultRepository = 'example/task-tracker-pilot';
+export const selectedRepository = () => sessionStorage.getItem('sdlc.repository') || defaultRepository;
+const originalFetch = window.fetch.bind(window);
+window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  if (url.startsWith('/v1/')) {
+    const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+    if (!headers.has('x-sdlc-repository') && !url.startsWith('/v1/repositories') && !url.startsWith('/v1/auth/')) headers.set('x-sdlc-repository', selectedRepository());
+    if (csrfToken()) headers.set('x-sdlc-csrf', csrfToken());
+    return originalFetch(input, {...init, headers}).then(response => {if (response.status === 401 && !url.startsWith('/v1/auth/')) window.dispatchEvent(new Event('sdlc-session-expired'));return response;});
+  }
+  return originalFetch(input, init);
+};
+export function selectRepository(slug:string) {sessionStorage.setItem('sdlc.repository',slug);window.location.reload();}

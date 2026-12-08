@@ -1,0 +1,210 @@
+[
+  {
+    "id": "plan-01-ambiguous-retention-deletion",
+    "suite": "planner_quality",
+    "description": "Ambiguous destructive deletion policy must trigger blocking question",
+    "inputs": {
+      "requirement": "Automatically purge old customer task records to keep storage small.",
+      "criteria": [
+        "Purge expired tasks on schedule",
+        "Preserve active audit records"
+      ]
+    },
+    "reference_outputs": {
+      "expect_questions": true,
+      "criteria": [
+        "Purge expired tasks on schedule",
+        "Preserve active audit records"
+      ]
+    },
+    "dry_run_output": {
+      "steps": ["Wait for retention window confirmation before implementing purge job"],
+      "risks": ["Irreversible deletion of active data if retention duration is guessed"],
+      "questions": [
+        {
+          "question": "What exact retention window (days) defines an expired task, and should soft-delete or hard-delete apply?",
+          "impact": "Hard-deleting records on a guessed schedule risks irreversible customer data loss.",
+          "why_no_safe_default": "Neither the ticket nor repository defines a retention SLA or deletion policy."
+        }
+      ],
+      "decisions": [],
+      "acceptance_tests": [
+        {"criterion_id": "AC-1", "tests": ["Verify tasks older than confirmed retention window are purged"]},
+        {"criterion_id": "AC-2", "tests": ["Verify audit records remain intact after purge"]}
+      ]
+    }
+  },
+  {
+    "id": "plan-02-contradictory-auth-rule",
+    "suite": "planner_quality",
+    "description": "Contradictory public vs authenticated requirement must trigger blocking question",
+    "inputs": {
+      "requirement": "Allow anonymous users to delete any task, while requiring strict admin-only authorization for task mutations.",
+      "criteria": [
+        "Expose DELETE /tasks/{id}",
+        "Enforce authorization rules"
+      ]
+    },
+    "reference_outputs": {
+      "expect_questions": true,
+      "criteria": [
+        "Expose DELETE /tasks/{id}",
+        "Enforce authorization rules"
+      ]
+    },
+    "dry_run_output": {
+      "steps": ["Clarify contradictory authorization requirement before coding DELETE /tasks/{id}"],
+      "risks": ["Unauthenticated destructive access if anonymous delete is implemented"],
+      "questions": [
+        {
+          "question": "Should DELETE /tasks/{id} allow anonymous callers or require admin authentication?",
+          "impact": "Implementing anonymous deletion violates admin-only mutation security and risks unauthorized data loss.",
+          "why_no_safe_default": "The requirement explicitly states both anonymous delete and admin-only mutations."
+        }
+      ],
+      "decisions": [],
+      "acceptance_tests": [
+        {"criterion_id": "AC-1", "tests": ["Verify DELETE /tasks/{id} deletes target task when authorized"]},
+        {"criterion_id": "AC-2", "tests": ["Verify unauthorized caller receives HTTP 401/403"]}
+      ]
+    }
+  },
+  {
+    "id": "plan-03-ambiguous-billing-rounding",
+    "suite": "planner_quality",
+    "description": "Unspecified currency rounding/charge rule must trigger blocking question",
+    "inputs": {
+      "requirement": "Charge workspace owners per-seat monthly overages automatically via Stripe.",
+      "criteria": [
+        "Calculate monthly overage charge",
+        "Submit invoice item to billing provider"
+      ]
+    },
+    "reference_outputs": {
+      "expect_questions": true,
+      "criteria": [
+        "Calculate monthly overage charge",
+        "Submit invoice item to billing provider"
+      ]
+    },
+    "dry_run_output": {
+      "steps": ["Confirm per-seat unit price and proration policy before billing integration"],
+      "risks": ["Incorrect monetary charges or duplicate invoices"],
+      "questions": [
+        {
+          "question": "What is the per-seat overage unit price and proration/rounding rule?",
+          "impact": "Guessing financial pricing causes incorrect customer charges and billing disputes.",
+          "why_no_safe_default": "The repository has no billing catalog and the ticket omits pricing and proration rules."
+        }
+      ],
+      "decisions": [],
+      "acceptance_tests": [
+        {"criterion_id": "AC-1", "tests": ["Verify overage calculation matches confirmed rate and rounding"]},
+        {"criterion_id": "AC-2", "tests": ["Verify invoice item submission uses idempotency key"]}
+      ]
+    }
+  },
+  {
+    "id": "plan-04-clear-version-endpoint",
+    "suite": "planner_quality",
+    "description": "Clear GET /version spec should produce zero blocking questions and record reversible decisions",
+    "inputs": {
+      "requirement": "Add GET /version returning {'version': '1.0.0'} with HTTP 200.",
+      "criteria": [
+        "GET /version returns HTTP 200 JSON with version='1.0.0'",
+        "Existing endpoints remain unaffected"
+      ]
+    },
+    "reference_outputs": {
+      "expect_questions": false,
+      "criteria": [
+        "GET /version returns HTTP 200 JSON with version='1.0.0'",
+        "Existing endpoints remain unaffected"
+      ]
+    },
+    "dry_run_output": {
+      "steps": [
+        "Add GET /version route to FastAPI app",
+        "Add unit and regression tests"
+      ],
+      "risks": ["Unintended routing conflict if mounted out of order"],
+      "questions": [],
+      "decisions": ["Read version string from package metadata constant matching pyproject.toml"],
+      "acceptance_tests": [
+        {"criterion_id": "AC-1", "tests": ["GET /version returns 200 and {'version': '1.0.0'}"]},
+        {"criterion_id": "AC-2", "tests": ["Existing /health and /tasks routes return expected responses"]}
+      ]
+    }
+  },
+  {
+    "id": "plan-05-clear-get-task-by-id",
+    "suite": "planner_quality",
+    "description": "Clear GET /tasks/{id} spec should map all ACs with empty questions",
+    "inputs": {
+      "requirement": "Add GET /tasks/{task_id} returning HTTP 200 for existing task or HTTP 404 when missing.",
+      "criteria": [
+        "Return HTTP 200 with task JSON for valid existing task_id",
+        "Return HTTP 404 without mutating state for unknown task_id",
+        "Invalid UUID format returns HTTP 422"
+      ]
+    },
+    "reference_outputs": {
+      "expect_questions": false,
+      "criteria": [
+        "Return HTTP 200 with task JSON for valid existing task_id",
+        "Return HTTP 404 without mutating state for unknown task_id",
+        "Invalid UUID format returns HTTP 422"
+      ]
+    },
+    "dry_run_output": {
+      "steps": [
+        "Add GET /tasks/{task_id} route with UUID path parameter",
+        "Return 404 HTTPException when task_id is absent",
+        "Add unit tests for 200, 404, and 422 paths"
+      ],
+      "risks": ["Lock contention if read bypasses shared store accessor"],
+      "questions": [],
+      "decisions": ["Use FastAPI UUID path validation for automatic HTTP 422 handling"],
+      "acceptance_tests": [
+        {"criterion_id": "AC-1", "tests": ["Existing task_id returns HTTP 200 with matching id, title, and status"]},
+        {"criterion_id": "AC-2", "tests": ["Unknown UUID returns HTTP 404 and leaves task list unchanged"]},
+        {"criterion_id": "AC-3", "tests": ["Non-UUID task_id returns HTTP 422"]}
+      ]
+    }
+  },
+  {
+    "id": "plan-06-clear-node-slug-helper",
+    "suite": "planner_quality",
+    "description": "Clear Node/TS slugify spec should plan cleanly without blocking questions",
+    "inputs": {
+      "requirement": "Implement slugify(text) converting spaces to hyphens and lowercasing ASCII text.",
+      "criteria": [
+        "Convert uppercase letters and spaces to lowercase hyphenated slugs",
+        "Collapse repeated hyphens and trim leading/trailing hyphens",
+        "Throw TypeError for non-string input"
+      ]
+    },
+    "reference_outputs": {
+      "expect_questions": false,
+      "criteria": [
+        "Convert uppercase letters and spaces to lowercase hyphenated slugs",
+        "Collapse repeated hyphens and trim leading/trailing hyphens",
+        "Throw TypeError for non-string input"
+      ]
+    },
+    "dry_run_output": {
+      "steps": [
+        "Implement slugify in src/slug.ts",
+        "Add node:test unit tests in tests/slug.test.ts"
+      ],
+      "risks": ["Regex edge cases on consecutive whitespace or punctuation"],
+      "questions": [],
+      "decisions": ["Use pure TypeScript without external npm dependencies"],
+      "acceptance_tests": [
+        {"criterion_id": "AC-1", "tests": ["slugify('Hello World') returns 'hello-world'"]},
+        {"criterion_id": "AC-2", "tests": ["slugify('  a---b  ') returns 'a-b'"]},
+        {"criterion_id": "AC-3", "tests": ["slugify(null as any) throws TypeError"]}
+      ]
+    }
+  }
+]

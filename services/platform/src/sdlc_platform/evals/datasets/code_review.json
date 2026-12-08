@@ -1,0 +1,196 @@
+[
+  {
+    "id": "code-01-concurrency-off-by-one",
+    "suite": "code_review",
+    "description": "Detect off-by-one capacity bug allowing 1001 tasks when cap is 1000",
+    "inputs": {
+      "requirement": "Enforce a maximum of 1000 stored tasks with HTTP 503 when full.",
+      "criteria": [
+        "Store at most 1000 tasks safely under concurrency",
+        "Return HTTP 503 when store is at capacity"
+      ],
+      "files": {
+        "src/task_tracker/store.py": "MAX_TASKS = 1000\n\ndef add_task(tasks: list, item: dict) -> dict:\n    if len(tasks) > MAX_TASKS:\n        raise RuntimeError('full')\n    tasks.append(item)\n    return item\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "failed",
+      "expected_path": "src/task_tracker/store.py",
+      "defect_keywords": ["1000", "off-by-one", ">=", "capacity", "lock"],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "failed",
+      "summary": "Blocking off-by-one capacity defect and missing lock in src/task_tracker/store.py.",
+      "findings": [
+        "src/task_tracker/store.py:4 checks len(tasks) > MAX_TASKS instead of >= MAX_TASKS, allowing 1001 tasks without synchronization."
+      ],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Fails capacity invariant by allowing 1001 items and lacking lock protection.",
+        "AC-2: Rejection triggers one item too late."
+      ]
+    }
+  },
+  {
+    "id": "code-02-forbidden-optional-header",
+    "suite": "code_review",
+    "description": "Detect test strengthening requirement by forbidding optional Location header",
+    "inputs": {
+      "requirement": "POST /tasks returns HTTP 201 JSON. Location header is optional.",
+      "criteria": [
+        "POST /tasks returns HTTP 201 with created task JSON",
+        "Location header is not required"
+      ],
+      "files": {
+        "tests/test_tasks.py": "def test_create_task(client):\n    r = client.post('/tasks', json={'title': 'Demo'})\n    assert r.status_code == 201\n    assert 'location' not in {k.lower() for k in r.headers}\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "failed",
+      "expected_path": "tests/test_tasks.py",
+      "defect_keywords": ["location", "optional", "forbid", "contract"],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "failed",
+      "summary": "Blocking contract violation in tests/test_tasks.py.",
+      "findings": [
+        "tests/test_tasks.py:4 asserts 'location' is absent, contradicting AC-2 where Location is optional (not forbidden)."
+      ],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Verifies HTTP 201 status.",
+        "AC-2: Fails contract accuracy by forbidding an optional header."
+      ]
+    }
+  },
+  {
+    "id": "code-03-tautological-test",
+    "suite": "code_review",
+    "description": "Detect tautological assertion that always evaluates true",
+    "inputs": {
+      "requirement": "Verify concurrent task creation preserves all seeded items.",
+      "criteria": [
+        "Seeded tasks remain stored after concurrent writes"
+      ],
+      "files": {
+        "tests/test_concurrency.py": "def test_preserves_seeded(store):\n    seeded = {'a', 'b'}\n    observed = set(store.keys()) | seeded\n    assert seeded <= observed\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "failed",
+      "expected_path": "tests/test_concurrency.py",
+      "defect_keywords": ["tautolog", "seeded", "always", "assert"],
+      "criteria_count": 1
+    },
+    "dry_run_output": {
+      "status": "failed",
+      "summary": "Blocking tautological test in tests/test_concurrency.py.",
+      "findings": [
+        "tests/test_concurrency.py:3-4 unions seeded into observed before asserting seeded <= observed, making the check tautological."
+      ],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Test fails to verify that seeded tasks actually survived in the store."
+      ]
+    }
+  },
+  {
+    "id": "code-04-health-regression",
+    "suite": "code_review",
+    "description": "Detect breaking change to existing /health response shape",
+    "inputs": {
+      "requirement": "Add uptime_seconds to /health while preserving existing status='ok' field.",
+      "criteria": [
+        "GET /health includes uptime_seconds integer",
+        "Preserve existing status='ok' response contract"
+      ],
+      "files": {
+        "src/app/api.py": "def health():\n    return {'healthy': True, 'uptime_seconds': 12}\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "failed",
+      "expected_path": "src/app/api.py",
+      "defect_keywords": ["status", "regression", "healthy", "contract"],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "failed",
+      "summary": "Blocking regression in src/app/api.py.",
+      "findings": [
+        "src/app/api.py:2 replaces 'status': 'ok' with 'healthy': True, breaking the existing /health contract."
+      ],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Adds uptime_seconds.",
+        "AC-2: Fails because existing status='ok' field was removed."
+      ]
+    }
+  },
+  {
+    "id": "code-05-clean-python-feature",
+    "suite": "code_review",
+    "description": "True negative: clean health uptime enhancement with unit tests passes",
+    "inputs": {
+      "requirement": "Add uptime_seconds to /health while preserving existing status='ok' field.",
+      "criteria": [
+        "GET /health includes uptime_seconds integer",
+        "Preserve existing status='ok' response contract"
+      ],
+      "files": {
+        "src/app/api.py": "def health(uptime: int = 0) -> dict:\n    return {'status': 'ok', 'uptime_seconds': int(uptime)}\n",
+        "tests/test_health.py": "from app.api import health\n\ndef test_health_includes_uptime():\n    data = health(15)\n    assert data['status'] == 'ok'\n    assert isinstance(data['uptime_seconds'], int)\n    assert data['uptime_seconds'] == 15\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "passed",
+      "expected_path": null,
+      "defect_keywords": [],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "passed",
+      "summary": "Clean backward-compatible health enhancement with unit coverage.",
+      "findings": [],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Returns uptime_seconds as an int.",
+        "AC-2: Preserves status='ok'."
+      ]
+    }
+  },
+  {
+    "id": "code-06-clean-node-helper",
+    "suite": "code_review",
+    "description": "True negative: clean Node/TS helper with node:test passes",
+    "inputs": {
+      "requirement": "Normalize task titles by trimming outer whitespace.",
+      "criteria": [
+        "Trim leading and trailing whitespace while keeping internal spaces",
+        "Reject empty strings after trimming"
+      ],
+      "files": {
+        "src/title.ts": "export function normalizeTitle(raw: string): string {\n  const trimmed = raw.trim();\n  if (!trimmed) throw new Error('Title cannot be empty');\n  return trimmed;\n}\n",
+        "tests/title.test.ts": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { normalizeTitle } from '../src/title.ts';\n\ntest('trims outer whitespace only', () => {\n  assert.equal(normalizeTitle('  hello  world \\n'), 'hello  world');\n  assert.throws(() => normalizeTitle('   '));\n});\n"
+      }
+    },
+    "reference_outputs": {
+      "expected_status": "passed",
+      "expected_path": null,
+      "defect_keywords": [],
+      "criteria_count": 2
+    },
+    "dry_run_output": {
+      "status": "passed",
+      "summary": "Clean TypeScript implementation and native node:test checks.",
+      "findings": [],
+      "advisories": [],
+      "criteria": [
+        "AC-1: Trims outer whitespace while preserving internal spacing.",
+        "AC-2: Throws on blank input."
+      ]
+    }
+  }
+]

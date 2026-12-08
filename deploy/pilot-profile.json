@@ -1,0 +1,16 @@
+{
+  "id": "task-tracker-python-v2",
+  "repository": "example/task-tracker-pilot",
+  "branch": "main",
+  "manifest_hashes": {
+    "pyproject.toml": "e7fe76b4d68c6a78bc9a3beefe0695af35d3369652f3a0c460a3176f78721032",
+    "uv.lock": "79048d20f37d853ba77d2ce2dff907555b5c5e9dfb6e60ca062b107129fe1dee"
+  },
+  "baseline_tests": 4,
+  "max_calls": 7,
+  "max_completion_tokens": 24000,
+  "max_context_bytes": 180000,
+  "max_repairs": 2,
+  "policy_tree": "e648b8e26e4c4e83ad07ceb7a09527a1393ad53d",
+  "baseline_mode": "latest_validated"
+}

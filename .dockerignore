@@ -1,0 +1,13 @@
+.git
+.venv
+.env*
+.secrets
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+apps/dashboard/dist
+.artifacts
+.ruff_cache
+**/playwright-report
+**/test-results
+**/*.log

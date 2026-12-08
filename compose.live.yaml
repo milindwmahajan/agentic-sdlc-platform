@@ -1,0 +1,47 @@
+# Opt-in overlay: docker compose -f compose.yaml -f compose.live.yaml up --build -d --wait
+services:
+  api:
+    env_file:
+      - path: .secrets/operator.env
+        required: false
+      - path: .secrets/webhooks.env
+        required: false
+    environment:
+      SDLC_MODE: hybrid
+      SDLC_REPOSITORY_REGISTRY: "1"
+      TICKET_REPOSITORY: ${TICKET_REPOSITORY:-example/task-tracker-pilot}
+  live-worker:
+    build:
+      context: .
+      dockerfile: services/platform/Dockerfile.live
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file: .secrets/live.env
+    environment:
+      DATABASE_URL: postgresql://sdlc_app:local-simulation-only@postgres:5432/sdlc
+      TEMPORAL_ADDRESS: temporal:7233
+      HEALTH_TASK_QUEUE: sdlc-live
+      SDLC_HOST_DISK_PROBE: /host-disk
+      SDLC_REPOSITORY_REGISTRY: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Empty read-only directory exposes filesystem capacity, not project files.
+      - ./.artifacts/host-disk:/host-disk:ro
+    networks: [control, edge]
+    depends_on:
+      temporal: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, -m, sdlc_platform.worker_health]
+      interval: 15s
+      timeout: 8s
+      retries: 6
+    init: true
+    restart: unless-stopped
+    mem_limit: 768m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
