@@ -475,15 +475,26 @@ def sync_snapshot_feedback(snapshot: dict[str, Any]) -> list[str]:
     state = snapshot.get("state")
     emitted: list[str] = []
     try:
-        if snapshot.get("plan_approval"):
-            _create_feedback(
-                client,
-                run_id,
-                "human_plan_approved",
-                1.0,
-                comment="Plan approved by operator",
-            )
-            emitted.append("human_plan_approved")
+        approval = snapshot.get("plan_approval")
+        if approval:
+            if approval.get("mode") == "auto_when_clear":
+                _create_feedback(
+                    client,
+                    run_id,
+                    "plan_auto_approved",
+                    1.0,
+                    comment="Plan auto-approved by policy (0 blocking questions)",
+                )
+                emitted.append("plan_auto_approved")
+            else:
+                _create_feedback(
+                    client,
+                    run_id,
+                    "human_plan_approved",
+                    1.0,
+                    comment="Plan approved by operator",
+                )
+                emitted.append("human_plan_approved")
         if state not in _TERMINAL_STATES:
             return emitted
 

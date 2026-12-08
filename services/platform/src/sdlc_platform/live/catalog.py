@@ -90,10 +90,10 @@ def _provider_summaries(availability: dict[str, bool]) -> list[dict]:
     return summaries
 
 
-def model_catalog(provider_availability: dict[str, bool] | None = None):
+def model_catalog(provider_availability: dict[str, bool] | None = None, base_config: dict | None = None):
     from .models import PROVIDERS, ROLES, configuration, credential
 
-    config = configuration()
+    config = base_config if base_config is not None else configuration()
     entries = raw_catalog_entries() + list(config["roles"].values())
     allowed_keys = {
         "provider",

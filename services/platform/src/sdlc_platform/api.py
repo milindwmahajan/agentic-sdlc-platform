@@ -130,6 +130,7 @@ class LiveRequirement(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_selection: ModelSelection | None = None
     merge_mode: Literal["manual", "repository_default"] | None = None
+    plan_approval_mode: Literal["repository_default", "manual", "auto_when_clear"] | None = None
     title: str = Field(min_length=3, max_length=120)
     requirement: str = Field(min_length=10, max_length=4000)
     criteria: list[str] = Field(min_length=1, max_length=12)
@@ -329,7 +330,10 @@ def _effective_live_state(state: dict) -> dict:
         try:
             return {
                 **state,
-                "model_catalog": model_catalog(provider_availability=state["provider_availability"]),
+                "model_catalog": model_catalog(
+                    provider_availability=state["provider_availability"],
+                    base_config=state.get("model_config"),
+                ),
             }
         except GateError as exc:
             return {**state, "ready": False, "reason": str(exc)}
@@ -509,6 +513,8 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
         data["repository"] = selected_profile["repository"]
     if data["merge_mode"] is None:
         del data["merge_mode"]
+    if data["plan_approval_mode"] is None:
+        del data["plan_approval_mode"]
     if data["model_selection"] is None:
         del data["model_selection"]
     run_id = "live-" + str(uuid5(NAMESPACE_URL, str(idempotency_key)))
@@ -526,6 +532,8 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
     )
     config = selected_config(state, selection)
     dispatch = {**data, "_model_config": config, "_request_digest": digest(data)}
+    if data.get("plan_approval_mode") in {"manual", "auto_when_clear"}:
+        dispatch["_plan_approval_mode"] = data["plan_approval_mode"]
     if selected_profile:
         dispatch["_repository_profile"] = selected_profile
         dispatch["_merge_policy"] = {"mode": "manual", "revision": 0}

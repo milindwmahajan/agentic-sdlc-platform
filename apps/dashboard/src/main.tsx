@@ -207,6 +207,7 @@ function App() {
     health: "Check API, PostgreSQL, Temporal, workers, sandbox, and disk status.",
   };
   const [mergeMode,setMergeMode]=useState("repository_default");
+  const [planApprovalMode,setPlanApprovalMode]=useState("repository_default");
   const [catalog, setCatalog] = useState<ModelCatalog|null>(null);
   const [profileSelection, setProfileSelection] = useState<Record<string,string>>({});
   const [runSelection, setRunSelection] = useState<Record<string,string>>({});
@@ -327,7 +328,7 @@ function App() {
         .split("\n")
         .map((x) => x.trim())
         .filter(Boolean),
-      ...(createMode === "live" ? { issue_number: issueNumber ? Number(issueNumber) : null, model_selection:runSelection, merge_mode:mergeMode } : { scenario, budget }),
+      ...(createMode === "live" ? { issue_number: issueNumber ? Number(issueNumber) : null, model_selection:runSelection, merge_mode:mergeMode, ...(planApprovalMode !== "repository_default" ? { plan_approval_mode: planApprovalMode } : {}) } : { scenario, budget }),
     };
     const payload = JSON.stringify({ mode: createMode, ...body });
     const key =
@@ -553,6 +554,11 @@ function App() {
               <span>{createMode === "live" ? `${selectedRepository()} · up to 7 execution + 3 optional discussion calls` : "No credentials needed"}</span>
             </div>
             {createMode === "live" && <>{!liveStatus.ready && <p className="warning">{liveStatus.reason}</p>}<div className="actions"><button type="button" onClick={()=>navigate("tickets")}>Browse tickets and check readiness</button><button type="button" onClick={fillPilotExample}>Fill pilot example</button><button type="button" onClick={()=>{setTitle("");setRequirement("");setCriteria("");}}>Clear fields</button></div><p>Source and ticket content will be sent to the configured model provider(s). Review the generated plan before allowing implementation. GitHub checks and the approved merge policy are required before merging.</p><label>GitHub issue number (optional)<input type="number" min={1} value={issueNumber} onChange={e => setIssueNumber(e.target.value)} placeholder="Leave blank to use the requirement below" /></label><p>An issue uses its own structured requirement and acceptance criteria, saved model defaults, and manual merge. Use the ticket picker to preview readiness. Fields below apply to standalone requirements.</p></>}
+            {createMode === "live" && <label>Plan approval for this run<Select aria-label="Plan approval for this run" value={planApprovalMode} onChange={e=>setPlanApprovalMode(e.target.value)} disabled={busy}>
+              <option value="repository_default">Use repository policy (default: manual approval)</option>
+              <option value="manual">Require manual plan approval for this run</option>
+              <option value="auto_when_clear">Auto-approve clear plan (0 blocking questions)</option>
+            </Select><small>When auto-approval is enabled, runs pause only if the planner raises blocking questions; sandbox tests, reviews, and manual merge stay required.</small></label>}
             {createMode === "live" && <label>Merge behavior for this run<Select aria-label="Merge behavior for this run" value={mergeMode} onChange={e=>setMergeMode(e.target.value)} disabled={busy}>
               <option value="repository_default">Use repository policy (shown in plan approval)</option>
               <option value="manual">Require human review and manual merge for this run</option>

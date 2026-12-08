@@ -1,7 +1,8 @@
 import {csrfToken} from './Auth';
 // Each tab binds all API operations to its selected repository; secrets never enter the browser.
 export const defaultRepository = 'example/task-tracker-pilot';
-export const selectedRepository = () => sessionStorage.getItem('sdlc.repository') || defaultRepository;
+export const selectedRepository = () =>
+  sessionStorage.getItem('sdlc.repository') || localStorage.getItem('sdlc.repository') || defaultRepository;
 const originalFetch = window.fetch.bind(window);
 window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -13,4 +14,8 @@ window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
   }
   return originalFetch(input, init);
 };
-export function selectRepository(slug:string) {sessionStorage.setItem('sdlc.repository',slug);window.location.reload();}
+export function selectRepository(slug:string) {
+  sessionStorage.setItem('sdlc.repository',slug);
+  localStorage.setItem('sdlc.repository',slug);
+  window.location.reload();
+}

@@ -225,6 +225,9 @@ def live_prepare(request: dict) -> dict:
         context["external_ticket"] = request["_external_ticket"]
     if "_merge_policy" in request:
         context["merge_policy"] = request["_merge_policy"]
+    plan_mode = request.get("_plan_approval_mode") or profile().get("plan_approval_mode", "manual")
+    if plan_mode == "auto_when_clear":
+        context["plan_approval_mode"] = "auto_when_clear"
     if request.get("issue_number"):
         context["issue"] = issue
         context["requirement"] = context["issue"]["title"] + "\n\n" + context["issue"]["body"]

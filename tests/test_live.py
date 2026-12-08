@@ -263,9 +263,10 @@ def test_anthropic_adapter_normalizes_native_messages_and_usage(monkeypatch):
     assert metadata["usage"]["input_tokens"] == 13 and metadata["usage"]["total_tokens"] == 18
 
 
-def test_provider_keys_cannot_fall_back_across_vendors(monkeypatch):
+def test_provider_keys_cannot_fall_back_across_vendors(monkeypatch, tmp_path):
     monkeypatch.setenv("LIVE_MODEL_API_KEY", "openai-only")
     monkeypatch.delenv("LIVE_ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("SDLC_PROVIDERS_ENV_FILE", str(tmp_path / "missing-providers.env"))
     with pytest.raises(GateError, match="LIVE_ANTHROPIC_API_KEY"):
         credential("anthropic")
 

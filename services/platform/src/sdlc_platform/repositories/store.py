@@ -75,7 +75,7 @@ def execution(slug, ready=False):
         "baseline_mode": "latest_validated",
     }
     stack = item.get("stack_adapter", "python-pytest-ruff")
-    return {
+    result = {
         **base,
         "repository": item["slug"],
         "workspace_root": item.get("workspace_root", ""),
@@ -89,6 +89,9 @@ def execution(slug, ready=False):
         "test_command": item["test_command"],
         "lint_command": item["lint_command"],
     }
+    if item.get("plan_approval_mode") == "auto_when_clear":
+        result["plan_approval_mode"] = "auto_when_clear"
+    return result
 
 
 def save(data, expected=None):

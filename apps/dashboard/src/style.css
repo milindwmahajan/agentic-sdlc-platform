@@ -14,6 +14,14 @@
   --shadow:0 1px 2px rgba(15,23,42,.04);
   --sidebar:#0B1120; --sidebar-border:#1E293B; --sidebar-ink:#F8FAFC; --sidebar-muted:#94A3B8;
   --sidebar-active:#25294C;
+  --note-shadow:0 2px 6px rgba(15,23,42,.06); --note-shadow-hover:0 6px 14px rgba(15,23,42,.10);
+  --note-warm-bg:#FEFCE8; --note-warm-border:#FDE047; --note-warm-accent:#CA8A04;
+  --note-amber-bg:#FFF7ED; --note-amber-border:#FDBA74; --note-amber-accent:#EA580C;
+  --note-sky-bg:#F0F9FF; --note-sky-border:#7DD3FC; --note-sky-accent:#0284C7;
+  --note-lavender-bg:#FAF5FF; --note-lavender-border:#D8B4FE; --note-lavender-accent:#9333EA;
+  --note-mint-bg:#F0FDF4; --note-mint-border:#86EFAC; --note-mint-accent:#16A34A;
+  --note-blush-bg:#FEF2F2; --note-blush-border:#FCA5A5; --note-blush-accent:#DC2626;
+  --note-muted-bg:#F8FAFC; --note-muted-border:#CBD5E1; --note-muted-accent:#64748B;
   font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
   font-synthesis:none; font-size:14px; color:var(--ink); background:var(--canvas);
 }
@@ -30,6 +38,14 @@
   --danger:#F87171; --danger-dot:#F87171; --danger-soft:#321C26;
   --button-bg:#243247; --button-border:#64748B; --button-hover:#334155;
   --shadow:0 1px 2px rgba(0,0,0,.2);
+  --note-shadow:0 2px 6px rgba(0,0,0,.28); --note-shadow-hover:0 6px 16px rgba(0,0,0,.40);
+  --note-warm-bg:#262112; --note-warm-border:#6B5B1E; --note-warm-accent:#FACC15;
+  --note-amber-bg:#2B1D12; --note-amber-border:#7C441A; --note-amber-accent:#FB923C;
+  --note-sky-bg:#112233; --note-sky-border:#1E507B; --note-sky-accent:#38BDF8;
+  --note-lavender-bg:#221730; --note-lavender-border:#5B3587; --note-lavender-accent:#C084FC;
+  --note-mint-bg:#11281E; --note-mint-border:#1E6346; --note-mint-accent:#4ADE80;
+  --note-blush-bg:#2E171B; --note-blush-border:#7F2D37; --note-blush-accent:#F87171;
+  --note-muted-bg:#182030; --note-muted-border:#334155; --note-muted-accent:#94A3B8;
 }
 * {box-sizing:border-box;}
 body {margin:0;min-width:320px;}
@@ -580,3 +596,50 @@ kbd {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;padd
 .custom-model-list {list-style:none;padding:0;margin:14px 0 0;display:grid;gap:8px;}
 .custom-model-list li {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-raised);font-size:12px;}
 @media(max-width:700px) {.pr-summary-grid,.provider-cards,.discovered-grid {grid-template-columns:1fr;} .palette-item {flex-direction:column;align-items:flex-start;} .palette-item span {max-width:100%;text-align:left;}}
+
+/* Semantic pastel sticky-note cards for Delivery Board, Backlog & Ticket Intake */
+[data-tone="warm"] {--note-bg:var(--note-warm-bg);--note-border:var(--note-warm-border);--note-accent:var(--note-warm-accent);}
+[data-tone="amber"] {--note-bg:var(--note-amber-bg);--note-border:var(--note-amber-border);--note-accent:var(--note-amber-accent);}
+[data-tone="sky"] {--note-bg:var(--note-sky-bg);--note-border:var(--note-sky-border);--note-accent:var(--note-sky-accent);}
+[data-tone="lavender"] {--note-bg:var(--note-lavender-bg);--note-border:var(--note-lavender-border);--note-accent:var(--note-lavender-accent);}
+[data-tone="mint"] {--note-bg:var(--note-mint-bg);--note-border:var(--note-mint-border);--note-accent:var(--note-mint-accent);}
+[data-tone="blush"] {--note-bg:var(--note-blush-bg);--note-border:var(--note-blush-border);--note-accent:var(--note-blush-accent);}
+[data-tone="muted"] {--note-bg:var(--note-muted-bg);--note-border:var(--note-muted-border);--note-accent:var(--note-muted-accent);}
+
+.board-card[data-tone],
+.backlog-grid nav button.backlog-item[data-tone],
+.ticket-card[data-tone] {
+  background:var(--note-bg);
+  border:1px solid var(--note-border);
+  border-left:4px solid var(--note-accent);
+  border-radius:10px;
+  box-shadow:var(--note-shadow);
+  color:var(--ink);
+  transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease,background-color .15s ease;
+}
+.board-card[data-tone]:hover:not(:disabled),
+.backlog-grid nav button.backlog-item[data-tone]:hover:not(:disabled) {
+  background:var(--note-bg);
+  border-color:var(--note-accent);
+  box-shadow:var(--note-shadow-hover);
+  transform:translateY(-2px);
+}
+.board-card[data-tone][aria-pressed="true"] {
+  outline:2px solid var(--primary);
+  outline-offset:-2px;
+  background:var(--note-bg);
+  box-shadow:0 0 0 3px var(--focus),var(--note-shadow-hover);
+}
+.backlog-grid nav button.backlog-item[data-tone].selected {
+  background:var(--note-bg);
+  border-color:var(--primary);
+  border-left-color:var(--primary);
+  box-shadow:inset 3px 0 var(--primary),var(--note-shadow);
+}
+@media (prefers-reduced-motion:reduce) {
+  .board-card[data-tone],
+  .backlog-grid nav button.backlog-item[data-tone],
+  .ticket-card[data-tone] {transition:none;}
+  .board-card[data-tone]:hover:not(:disabled),
+  .backlog-grid nav button.backlog-item[data-tone]:hover:not(:disabled) {transform:none;}
+}

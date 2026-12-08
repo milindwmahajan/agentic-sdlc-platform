@@ -352,10 +352,12 @@ PROVIDERS: dict[str, ModelProvider] = {
 
 
 def _provider_file_secrets() -> dict[str, str]:
-    candidates = []
-    if os.environ.get("SDLC_PROVIDERS_ENV_FILE"):
-        candidates.append(Path(os.environ["SDLC_PROVIDERS_ENV_FILE"]))
-    candidates.extend([Path("/run/sdlc-providers/providers.env"), Path(".secrets/providers/providers.env")])
+    explicit = os.environ.get("SDLC_PROVIDERS_ENV_FILE")
+    candidates = (
+        [Path(explicit)]
+        if explicit
+        else [Path("/run/sdlc-providers/providers.env"), Path(".secrets/providers/providers.env")]
+    )
     values: dict[str, str] = {}
     for candidate in candidates:
         if not candidate.is_file():

@@ -77,6 +77,7 @@ class RepositoryInput(BaseModel):
     test_command: list[str] = Field(default_factory=lambda: list(TEST))
     lint_command: list[str] = Field(default_factory=lambda: list(LINT))
     merge_mode: Literal["manual"] = "manual"
+    plan_approval_mode: Literal["manual", "auto_when_clear"] = "manual"
 
     _slug = field_validator("slug")(slug)
 

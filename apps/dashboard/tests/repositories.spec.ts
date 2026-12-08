@@ -62,6 +62,7 @@ test('Enterprise .NET and Angular monorepo onboarding configures scoped presets'
  await page.getByText('Advanced path permissions').click();
  await page.getByLabel('Repository workspace subdirectory').fill('backend');
  await page.getByLabel('Repository execution stack').selectOption('dotnet-xunit');
+ await page.getByLabel('Repository plan approval policy').selectOption('auto_when_clear');
  await expect(page.getByText(/dotnet test --no-build/)).toBeVisible();
  await page.getByLabel('.NET 8/9 · xUnit verification preset').selectOption('dotnet-format');
  await page.getByLabel('GitHub repository slug').fill('org/fullstack-app');
@@ -73,6 +74,7 @@ test('Enterprise .NET and Angular monorepo onboarding configures scoped presets'
   slug:'org/fullstack-app',
   workspace_root:'backend',
   stack_adapter:'dotnet-xunit',
+  plan_approval_mode:'auto_when_clear',
   test_command:['dotnet','test','--no-build'],
   lint_command:['dotnet','format','--verify-no-changes','--no-restore'],
   allowed_paths:['backend/src/**','backend/tests/**','backend/README.md','backend/docs/**']

@@ -31,6 +31,7 @@ test("live run uses its own endpoint and never claims CI or merge completion", a
       const body = route.request().postDataJSON();
       expect(body.scenario).toBeUndefined();
       expect(body.issue_number).toBeNull();
+      expect(body.plan_approval_mode).toBe("auto_when_clear");
       expect(body.model_selection).toEqual(modelCatalog.defaults);
       expect(route.request().headers()["idempotency-key"]).toBeTruthy();
       created = true;
@@ -40,6 +41,7 @@ test("live run uses its own endpoint and never claims CI or merge completion", a
   });
   await page.goto("/");
   await page.getByRole("button", {name: "+ Live pilot run"}).click();
+  await page.getByLabel("Plan approval for this run").selectOption("auto_when_clear");
   await page.getByRole("button", {name: "Create live run", exact:true}).click();
   await expect(page.getByText("PR #2 created by SDLC Studio")).toBeVisible();
   await expect(page.getByRole("link", {name: "Open PR, CI checks, and diff ↗"})).toHaveAttribute("href", run.pr.url);

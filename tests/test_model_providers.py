@@ -359,3 +359,48 @@ def test_url_policy_probe_and_workflow_edge_branches(monkeypatch: pytest.MonkeyP
     assert r1["activity"] == "live_probe_provider"
     assert r2["activity"] == "live_probe_model_json"
     assert seen_activities == ["live_probe_provider", "live_probe_model_json"]
+
+
+def test_api_effective_live_state_uses_worker_config_without_api_keys(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdlc_platform import api
+
+    for var in (
+        "LIVE_MODEL",
+        "LIVE_MODEL_PROVIDER",
+        "LIVE_MODEL_API_KEY",
+        "LIVE_OPENAI_API_KEY",
+        "LIVE_ANTHROPIC_API_KEY",
+        "LIVE_GEMINI_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("SDLC_PROVIDERS_ENV_FILE", str(tmp_path / "missing-providers.env"))
+    monkeypatch.setenv("LIVE_MODEL_CATALOG", "deploy/model-catalog.json")
+    monkeypatch.setattr(catalog, "list_model_endpoints", list)
+    monkeypatch.setattr(catalog, "list_custom_models", lambda enabled_only=True: [])
+
+    worker_state = {
+        "ready": True,
+        "provider_availability": {"openai": True, "anthropic": True, "gemini": True},
+        "model_config": {
+            "roles": {
+                role: {"provider": "openai", "model": "gpt-5.4-2026-03-05", "reasoning_effort": "low"}
+                for role in models.ROLES
+            },
+            "max_output_tokens": 24000,
+            "max_calls": 7,
+            "max_repairs": 2,
+            "max_context_bytes": 180000,
+            "prompt_version": "python-v24-commit-context",
+        },
+    }
+
+    effective = api._effective_live_state(worker_state)
+    assert effective["ready"] is True
+    options = effective["model_catalog"]["options"]
+    by_pm = {(opt["provider"], opt["model"]): opt for opt in options}
+    assert by_pm[("openai", "gpt-5.4-2026-03-05")]["available"] is True
+    assert by_pm[("anthropic", "claude-sonnet-4-6")]["available"] is True
+    assert by_pm[("gemini", "gemini-2.5-pro")]["available"] is True
+    assert by_pm[("gemini", "gemini-2.5-flash")]["available"] is True

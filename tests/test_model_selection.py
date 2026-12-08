@@ -20,6 +20,7 @@ def configured(monkeypatch, tmp_path):
     monkeypatch.setenv("LIVE_MODEL_PROVIDER", "openai")
     monkeypatch.setenv("LIVE_OPENAI_API_KEY", "fake-openai-key")
     monkeypatch.delenv("LIVE_ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("SDLC_PROVIDERS_ENV_FILE", str(tmp_path / "missing-providers.env"))
     path = tmp_path / "models.json"
     path.write_text(
         json.dumps(

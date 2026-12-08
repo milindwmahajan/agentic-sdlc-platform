@@ -222,6 +222,24 @@ class LiveWorkflow:
 
     async def discuss_until_approved(self, context):
         self.set_plan(context)
+        if (
+            context.get("plan_approval_mode") == "auto_when_clear"
+            and not self.s["questions"]
+            and workflow.patched("auto-approve-clear-plans-v1")
+        ):
+            self.s["approved_plan"] = self.s["plan_digest"]
+            self.s["plan_approval"] = {
+                "digest": self.s["plan_digest"],
+                "actor": "policy:auto_when_clear",
+                "mode": "auto_when_clear",
+                "timestamp": workflow.now().isoformat(),
+                "revision": self.s["revision"],
+            }
+            await self.step(
+                "queued",
+                "Plan auto-approved by policy (0 blocking questions). Sandbox verification, reviews, and manual merge remain required.",
+            )
+            return
         # A discussion never extends the original approval deadline.
         deadline = workflow.now() + timedelta(days=1)
         while not self.s["approved_plan"]:
@@ -362,6 +380,8 @@ class LiveWorkflow:
                 self.s["merge_policy"] = context["merge_policy"]
             if "task_contract" in context:
                 self.s["task_contract"] = context["task_contract"]
+            if "plan_approval_mode" in context:
+                self.s["plan_approval_mode"] = context["plan_approval_mode"]
             if prepared.get("error"):
                 await self.step("needs_attention", prepared["error"])
                 raise StopRun
