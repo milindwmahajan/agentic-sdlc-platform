@@ -20,6 +20,7 @@ import {PRLifecycle, type PRStatus} from "./PRLifecycle";
 import {Backlog} from "./Backlog";
 import { MergeSettings } from "./MergeSettings";
 import { PlanReview } from "./PlanReview";
+import {ModelProviders} from "./ModelProviders";
 import {ModelSettings, validSelection, type ModelCatalog} from "./ModelSettings";
 
 type Evidence = {
@@ -224,6 +225,11 @@ function App() {
     } catch(e) { setCatalog(null); setModelMessage((e as Error).message); }
     finally { setModelLoading(false); }
   }
+  useEffect(() => {
+    if (workspace === "models" && !catalog && !modelLoading) {
+      void loadModels();
+    }
+  }, [workspace]);
   async function saveModels() {
     setBusy(true); setModelMessage("");
     try {
@@ -531,9 +537,10 @@ function App() {
           <p>Choose the provider and model for each agent. These defaults apply to future runs; every run keeps its own approved selection.</p>
           <p>Only operator-approved choices are listed. API keys stay in local secret storage. Missing provider keys disable their choices. No automatic provider fallback.</p>
           {modelLoading ? <p role="status">Loading model choices…</p> : catalog && <ModelSettings catalog={catalog} selection={profileSelection} onChange={setProfileSelection} disabled={busy} />}
-          {modelMessage && <p role="status">{modelMessage}</p>}
+          {modelMessage && <p className="notice status-banner" role="status">{modelMessage}</p>}
           <div className="actions"><button className="primary" disabled={busy||modelLoading||!validSelection(catalog,profileSelection)} onClick={()=>void saveModels()}>Save default profile</button><button disabled={busy||!catalog} onClick={()=>catalog&&setProfileSelection(catalog.defaults)}>Use operator defaults</button></div>
           <p className="helper">The catalog defines supported request settings. Provider access and inference compatibility are checked by the runner; selection alone is not a successful provider test.</p>
+          {catalog && <ModelProviders catalog={catalog} disabled={busy} onRefresh={() => loadModels()} onMessage={setModelMessage} />}
         </section>}
         {showOperations && <SystemHealth/>}
         {workspace === "epics" && <Epics onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}}/>}

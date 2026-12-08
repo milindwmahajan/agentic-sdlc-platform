@@ -27,6 +27,7 @@ _SECRET_PATTERNS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{12,}"),
     re.compile(r"sk-ant-[A-Za-z0-9_-]{12,}"),
+    re.compile(r"AIza[0-9A-Za-z_-]{35}"),
     re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{12,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"lsv2_(?:pt|sk)_[A-Za-z0-9_]{12,}"),
@@ -37,6 +38,8 @@ _ENV_SECRET_NAMES = (
     "LIVE_GITHUB_TOKEN",
     "LIVE_OPENAI_API_KEY",
     "LIVE_ANTHROPIC_API_KEY",
+    "LIVE_GEMINI_API_KEY",
+    "LIVE_OPENAI_COMPATIBLE_API_KEY",
     "LIVE_MODEL_API_KEY",
     "LANGSMITH_API_KEY",
     "SDLC_OPERATOR_TOKEN",
@@ -106,9 +109,14 @@ def safe_trace_url(url: str | None) -> str | None:
 
 
 def _scrub_string(text: str, max_str: int) -> str:
+    from . import models
+
     result = text
     for env_name in _ENV_SECRET_NAMES:
         secret = os.environ.get(env_name, "")
+        if len(secret) >= 6 and secret in result:
+            result = result.replace(secret, "[REDACTED]")
+    for secret in models.all_provider_secret_values():
         if len(secret) >= 6 and secret in result:
             result = result.replace(secret, "[REDACTED]")
     for pattern in _SECRET_PATTERNS:

@@ -13,18 +13,25 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
 from .domain import digest
-from .live.catalog import resolve_selection
+from .live.catalog import model_catalog, resolve_selection
+from .live.models import PROVIDERS
 from .live.policy import GateError
+from .live.url_policy import validate_endpoint_url
 from .storage import (
     connection,
+    delete_custom_model,
+    delete_model_endpoint,
     diagnostic_events,
     get_merge_policy,
     get_model_profile,
     get_snapshot,
+    list_model_endpoints,
     list_snapshots,
     reserve_live_run,
     runner_health,
+    save_custom_model,
     save_merge_policy,
+    save_model_endpoint,
     save_model_profile,
     trace_overlay,
 )
@@ -88,6 +95,35 @@ class MergePolicyUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["manual", "automatic"]
     expected_revision: int = Field(ge=0)
+
+
+class CustomModelInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["openai", "anthropic", "gemini", "openai_compatible"]
+    model: str = Field(min_length=1, max_length=120)
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    endpoint_id: str | None = Field(
+        default=None, min_length=1, max_length=40, pattern=r"^[a-z0-9][a-z0-9_-]*$"
+    )
+    display_label: str | None = Field(default=None, max_length=80)
+
+
+class ModelEndpointInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    display_name: str = Field(min_length=1, max_length=80)
+    base_url: str = Field(min_length=8, max_length=256)
+    auth_required: bool = True
+
+
+class ModelProbeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["discover", "check", "json_smoke"] = "discover"
+    provider: Literal["openai", "anthropic", "gemini", "openai_compatible"]
+    model: str | None = Field(default=None, max_length=120)
+    endpoint_id: str | None = Field(default=None, max_length=40)
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    confirmed: bool = False
 
 
 class LiveRequirement(BaseModel):
@@ -288,6 +324,18 @@ async def live_status():
     return value
 
 
+def _effective_live_state(state: dict) -> dict:
+    if state.get("ready") and "provider_availability" in state:
+        try:
+            return {
+                **state,
+                "model_catalog": model_catalog(provider_availability=state["provider_availability"]),
+            }
+        except GateError as exc:
+            return {**state, "ready": False, "reason": str(exc)}
+    return state
+
+
 def selected_config(state, selection):
     if not state.get("ready") or not state.get("model_catalog"):
         raise HTTPException(503, "Model configuration unavailable; check the live runner")
@@ -299,7 +347,7 @@ def selected_config(state, selection):
 
 @app.get("/v1/model-profile")
 async def model_profile():
-    state = await live_status()
+    state = await asyncio.to_thread(_effective_live_state, await live_status())
     saved = await asyncio.to_thread(get_model_profile)
     return {**saved, "catalog": state.get("model_catalog"), "ready": state.get("ready", False)}
 
@@ -307,10 +355,110 @@ async def model_profile():
 @app.post("/v1/model-profile")
 async def update_model_profile(body: ProfileUpdate):
     selection = body.selection.model_dump()
-    selected_config(await live_status(), selection)
+    state = await asyncio.to_thread(_effective_live_state, await live_status())
+    selected_config(state, selection)
     result = await asyncio.to_thread(save_model_profile, selection, body.expected_revision)
     if result is None:
         raise HTTPException(409, "Model profile changed; reload before saving")
+    return result
+
+
+@app.post("/v1/model-catalog/models", status_code=201)
+async def add_custom_model(body: CustomModelInput):
+    model_name = body.model.strip()
+    if not model_name or model_name != body.model or body.provider not in PROVIDERS:
+        raise HTTPException(422, "Provide a valid provider and model ID without surrounding spaces")
+    if body.reasoning_effort and body.provider != "openai":
+        raise HTTPException(422, "Reasoning effort is only supported for OpenAI models")
+    if body.provider == "openai_compatible":
+        if not body.endpoint_id:
+            raise HTTPException(422, "Select a registered OpenAI-compatible endpoint")
+        endpoints = {ep["id"]: ep for ep in await asyncio.to_thread(list_model_endpoints)}
+        if body.endpoint_id not in endpoints:
+            raise HTTPException(422, "Selected OpenAI-compatible endpoint is not registered")
+    elif body.endpoint_id:
+        raise HTTPException(422, "Endpoint ID is only valid for openai_compatible models")
+    model_id = digest(
+        {
+            "provider": body.provider,
+            "model": model_name,
+            "reasoning_effort": body.reasoning_effort,
+            "endpoint_id": body.endpoint_id,
+        }
+    )[:24]
+    item = await asyncio.to_thread(
+        save_custom_model,
+        model_id,
+        body.provider,
+        model_name,
+        body.reasoning_effort,
+        body.endpoint_id,
+        body.display_label.strip() if body.display_label else None,
+    )
+    return item
+
+
+@app.delete("/v1/model-catalog/models/{model_id}")
+async def remove_custom_model(model_id: str):
+    if not await asyncio.to_thread(delete_custom_model, model_id):
+        raise HTTPException(404, "Custom model not found")
+    return {"deleted": model_id}
+
+
+@app.post("/v1/model-catalog/endpoints", status_code=201)
+async def add_model_endpoint(body: ModelEndpointInput):
+    try:
+        safe_url = validate_endpoint_url(body.base_url)
+    except GateError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return await asyncio.to_thread(
+        save_model_endpoint,
+        body.id,
+        body.display_name.strip(),
+        safe_url,
+        body.auth_required,
+    )
+
+
+@app.delete("/v1/model-catalog/endpoints/{endpoint_id}")
+async def remove_model_endpoint(endpoint_id: str):
+    if not await asyncio.to_thread(delete_model_endpoint, endpoint_id):
+        raise HTTPException(404, "Endpoint not found")
+    return {"deleted": endpoint_id}
+
+
+@app.post("/v1/model-catalog/probe")
+async def probe_model_catalog(body: ModelProbeInput, request: Request):
+    if os.environ.get("SDLC_MODE") != "hybrid":
+        raise HTTPException(503, "Live runner is disabled; enable hybrid mode to probe providers")
+    probe_req: dict = {"action": body.action, "provider": body.provider}
+    if body.model:
+        probe_req["model"] = body.model.strip()
+    if body.reasoning_effort:
+        probe_req["reasoning_effort"] = body.reasoning_effort
+    if body.confirmed:
+        probe_req["confirmed"] = True
+    if body.provider == "openai_compatible":
+        if not body.endpoint_id:
+            raise HTTPException(422, "Select a registered endpoint to probe")
+        endpoints = {ep["id"]: ep for ep in await asyncio.to_thread(list_model_endpoints)}
+        ep = endpoints.get(body.endpoint_id)
+        if not ep:
+            raise HTTPException(422, "Endpoint is not registered")
+        probe_req["endpoint_id"] = ep["id"]
+        probe_req["base_url"] = ep["base_url"]
+        probe_req["auth_required"] = ep.get("auth_required", True)
+    try:
+        result = await request.app.state.temporal.execute_workflow(
+            "ModelProbeWorkflow",
+            probe_req,
+            id="model-probe-" + str(uuid4()),
+            task_queue="sdlc-live",
+        )
+    except Exception:  # noqa: BLE001 -- redact transport details
+        raise HTTPException(503, "Model probe unavailable; check that live-worker is running") from None
+    if not result.get("ok"):
+        raise HTTPException(422, result.get("error", "Model probe failed"))
     return result
 
 
@@ -369,7 +517,7 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
         if existing["request_digest"] != digest(data):
             raise HTTPException(409, "Idempotency key belongs to different input")
         return {"id": run_id, "mode": "live"}
-    state = await live_status()
+    state = await asyncio.to_thread(_effective_live_state, await live_status())
     if not state["ready"]:
         raise HTTPException(503, state["reason"])
     saved = await asyncio.to_thread(get_model_profile)

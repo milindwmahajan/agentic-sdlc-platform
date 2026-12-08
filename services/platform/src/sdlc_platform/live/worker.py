@@ -31,21 +31,23 @@ from .activities import (
     live_test_repair,
     live_tests,
 )
-from .catalog import model_catalog
+from .catalog import model_catalog, provider_availability_map
 from .merge_workflow import MergeCapabilityWorkflow
+from .model_probe import ModelProbeWorkflow
 from .models import configuration
 from .policy import GateError, profile
+from .probe_activities import live_probe_model_json, live_probe_provider
 from .sandbox import image_id
 from .workflow import LiveWorkflow
 
 
 def readiness():
-    missing = [k for k in ["LIVE_GITHUB_TOKEN", "LIVE_MODEL", "LIVE_SANDBOX_IMAGE"] if not os.environ.get(k)]
+    missing = [k for k in ["LIVE_GITHUB_TOKEN", "LIVE_SANDBOX_IMAGE"] if not os.environ.get(k)]
     if missing:
         return {"ready": False, "reason": "Configure locally: " + ", ".join(missing)}
     try:
-        config = configuration()
         catalog = model_catalog()
+        config = configuration()
         if not any(option["available"] for option in catalog["options"]):
             raise GateError("Configure a provider key for at least one approved model")
         image_id()
@@ -75,9 +77,10 @@ def readiness():
             "host_disk": host_disk,
             "tracing": tracing.status_summary(),
             "repository": profile()["repository"],
-            "model": os.environ["LIVE_MODEL"],
+            "model": os.environ.get("LIVE_MODEL") or config["roles"]["planner"]["model"],
             "model_config": config,
             "model_catalog": catalog,
+            "provider_availability": provider_availability_map(),
             "reason": "Configured. GitHub access and baseline are checked when a run starts.",
         }
     except GateError as exc:
@@ -112,7 +115,7 @@ async def main():
         async with Worker(
             client,
             task_queue="sdlc-live",
-            workflows=[LiveWorkflow, MergeCapabilityWorkflow, TicketOperationWorkflow],
+            workflows=[LiveWorkflow, MergeCapabilityWorkflow, ModelProbeWorkflow, TicketOperationWorkflow],
             activities=[
                 live_persist,
                 ticket_operation,
@@ -130,6 +133,8 @@ async def main():
                 live_merge_capability,
                 live_merge_check,
                 live_merge_execute,
+                live_probe_provider,
+                live_probe_model_json,
             ],
             activity_executor=executor,
             max_concurrent_activities=2,

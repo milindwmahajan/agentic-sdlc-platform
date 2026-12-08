@@ -26,10 +26,12 @@ services:
       HEALTH_TASK_QUEUE: sdlc-live
       SDLC_HOST_DISK_PROBE: /host-disk
       SDLC_REPOSITORY_REGISTRY: "1"
+      SDLC_PROVIDERS_ENV_FILE: /run/sdlc-providers/providers.env
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # Empty read-only directory exposes filesystem capacity, not project files.
       - ./.artifacts/host-disk:/host-disk:ro
+      - ./.secrets/providers:/run/sdlc-providers:ro
     networks: [control, edge]
     depends_on:
       temporal: {condition: service_healthy}

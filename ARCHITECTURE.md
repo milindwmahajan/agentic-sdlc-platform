@@ -2,8 +2,8 @@
 
 This deployment is a local, single-owner control plane. Temporal provides durable asynchronous workflows;
 PostgreSQL stores product state, revisions, idempotency records, operational observations and commit-scoped
-context. Execution adapters support Python with pytest/Ruff and bounded native Node/TypeScript. Model adapters support OpenAI
-and Anthropic; model access is configured by role. It does not require LangChain or LangGraph.
+context. Execution adapters support Python with pytest/Ruff and bounded native Node/TypeScript. Model adapters support OpenAI,
+Anthropic (Claude), Google Gemini, and OpenAI-compatible endpoints; model access is configured by role. It does not require LangChain or LangGraph.
 
 ```mermaid
 flowchart TD
@@ -82,6 +82,8 @@ The live worker holds provider credentials and the Docker socket. The API and ge
 not. Generated code runs offline, non-root, with a read-only root filesystem, resource limits and no host
 mounts or provider secrets. The dependency image and harness are trusted and pinned. Commands are strict
 structured pytest/Ruff presets. Protected paths, manifests and existing regression tests are guarded.
+
+Provider keys added via `scripts/configure_models.py` are written to `.secrets/providers/providers.env` (`chmod 0600`) and mounted read-only only into `live-worker` via `SDLC_PROVIDERS_ENV_FILE`, enabling zero-restart key updates without widening `api` or browser access. Model discovery and opt-in JSON compatibility checks execute inside `live-worker` via `ModelProbeWorkflow` while custom OpenAI-compatible endpoints enforce `https://` for remote hosts (loopback HTTP only for local hosts) and pre-request DNS resolution validation in `url_policy.py` to block private, link-local, metadata, and internal service addresses.
 
 Verification includes lint/format, unit/acceptance tests and current-main regression tests; fresh independent
 code and security reviews bind to the candidate SHA. PR reconciliation observes clean/behind/conflicted/

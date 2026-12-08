@@ -30,7 +30,7 @@ Edit `.secrets/live.env` locally. Never paste keys into chat, tickets or source 
 
 - `LIVE_GITHUB_TOKEN`: repository-scoped Contents and Pull requests read/write; Issues read.
   Issues write is optional for publishing backlog items. Direct SDLC handoff works without it.
-- `LIVE_OPENAI_API_KEY` or `LIVE_ANTHROPIC_API_KEY`: use the provider selected for each role.
+- `LIVE_OPENAI_API_KEY`, `LIVE_ANTHROPIC_API_KEY`, `LIVE_GEMINI_API_KEY`, or `LIVE_OPENAI_COMPATIBLE_API_KEY`: configure keys for the providers you want to use. You can also add or rotate provider keys anytime without restarting containers via `uv run python scripts/configure_models.py`.
   `LIVE_MODEL_API_KEY` remains supported for existing OpenAI setups.
 - `LIVE_MODEL_PROVIDER` and `LIVE_MODEL`: select an available model; use the dashboard for per-role choices.
 - `LIVE_SANDBOX_IMAGE`: immutable `sha256:...` ID of the trusted runtime image.
@@ -83,6 +83,23 @@ Open **http://127.0.0.1:4180**. The migration seeds the existing pilot configura
 runs or backlog history. `doctor.py` checks host disk, secret permissions, Docker/Compose, all six services,
 API, schema, pgvector, Temporal and worker/watcher readiness. Simulation-only startup is also available
 with `docker compose up --build -d --wait`; the live-worker checks will correctly report unavailable.
+
+### Configure models and providers
+
+1. Store or update provider keys in `.secrets/providers/providers.env` (`chmod 600`) without restarting running containers:
+
+```sh
+uv run python scripts/configure_models.py --provider anthropic
+uv run python scripts/configure_models.py --provider gemini
+uv run python scripts/configure_models.py --provider openai_compatible --slot openrouter --base-url https://openrouter.ai/api/v1 --check
+uv run python scripts/configure_models.py --list
+```
+
+2. Open **Model configuration** in the dashboard to:
+   - Inspect configured key readiness per provider and click **Discover models (free)** to list accessible models (`0` tokens).
+   - Register custom model IDs for OpenAI, Anthropic (Claude), Google Gemini, or OpenAI-compatible endpoints.
+   - Add custom OpenAI-compatible endpoints (remote endpoints require `https://`; local loopback URLs such as `http://host.docker.internal:11434/v1` or `http://127.0.0.1:11434/v1` are allowed for local runtimes like Ollama, with optional API key slots).
+   - Pick any approved provider/model independently for each agent role (`planner`, `implementer`, `test_author`, `code_review`, `security_review`) globally or per run.
 
 ## 3. Onboard a repository
 

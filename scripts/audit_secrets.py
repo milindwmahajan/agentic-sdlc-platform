@@ -21,7 +21,7 @@ def main():
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT
     ).split(b"\0")
     secret_values = []
-    for file in (ROOT / ".secrets").glob("*.env"):
+    for file in (ROOT / ".secrets").rglob("*.env"):
         for line in file.read_text().splitlines():
             key, sep, value = line.partition("=")
             if (

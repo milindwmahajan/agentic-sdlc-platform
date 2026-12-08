@@ -15,6 +15,7 @@ Automatic planning requires explicit intake opt-in, the configured label, and de
 - **Backlog & GitHub Ticket Intake**: Clarify and approve individual tickets with deterministic readiness gates before handing off to SDLC or publishing to GitHub Issues.
 - **Plan Discussion & Human Approval**: Review generated implementation plans, ask questions, inspect revisions, and approve exact plan digests before code generation starts.
 - **Isolated Sandboxes**: Run candidate tests and linters in non-root Docker containers with no network, no credentials, and no Docker socket access.
+- **Multi-Provider Model Control**: Configure OpenAI, Anthropic (Claude), Google Gemini, or OpenAI-compatible endpoints (Ollama, OpenRouter, vLLM, Groq) per agent role; discover/register custom models in **Model configuration** and add or update keys anytime with `uv run python scripts/configure_models.py` without restarting containers or exposing keys to the browser or API.
 - **Live Delivery Board, Analytics & Quick Switcher**: Track runs from backlog to manual PR merge, inspect cycle time / verification rates / token telemetry, and jump anywhere with `Cmd/Ctrl + K`.
 
 ## 3-Step Local Quickstart (Free Simulation Mode)

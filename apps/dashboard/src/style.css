@@ -566,4 +566,17 @@ kbd {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;padd
 .pr-summary-tile strong {font-size:13px;color:var(--ink);}
 .pr-summary-tile span,.pr-summary-tile a {font-size:12px;color:var(--muted);}
 .pr-summary-tile a {color:var(--link);font-weight:600;}
-@media(max-width:700px) {.pr-summary-grid {grid-template-columns:1fr;} .palette-item {flex-direction:column;align-items:flex-start;} .palette-item span {max-width:100%;text-align:left;}}
+.provider-manager {margin-top:24px;padding-top:20px;border-top:1px solid var(--border);display:grid;gap:14px;}
+.provider-manager h3 {margin:0;}
+.provider-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;}
+.provider-card {padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-raised);display:flex;flex-direction:column;gap:10px;min-width:0;}
+.provider-card-head {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.provider-pill {font-size:11px;font-weight:650;padding:3px 8px;border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--muted);white-space:nowrap;}
+.provider-pill.ready {background:var(--success-soft);color:var(--success);border-color:var(--success-dot);}
+.discovered-models {margin:0;padding:16px;background:var(--surface-raised);}
+.discovered-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;}
+.discovered-item {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);}
+.discovered-item button {min-height:32px;padding:4px 10px;font-size:11px;flex-shrink:0;}
+.custom-model-list {list-style:none;padding:0;margin:14px 0 0;display:grid;gap:8px;}
+.custom-model-list li {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-raised);font-size:12px;}
+@media(max-width:700px) {.pr-summary-grid,.provider-cards,.discovered-grid {grid-template-columns:1fr;} .palette-item {flex-direction:column;align-items:flex-start;} .palette-item span {max-width:100%;text-align:left;}}

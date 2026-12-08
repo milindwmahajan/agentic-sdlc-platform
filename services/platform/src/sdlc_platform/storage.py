@@ -66,6 +66,22 @@ def migrate():
             created_at timestamptz NOT NULL DEFAULT now(),
             updated_at timestamptz NOT NULL DEFAULT now())""")
         conn.execute("INSERT INTO schema_versions VALUES (14) ON CONFLICT DO NOTHING")
+        conn.execute("""CREATE TABLE IF NOT EXISTS model_endpoints (
+            id text PRIMARY KEY,
+            display_name text NOT NULL,
+            base_url text NOT NULL,
+            auth_required boolean NOT NULL DEFAULT true,
+            created_at timestamptz NOT NULL DEFAULT now())""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS custom_models (
+            id text PRIMARY KEY,
+            provider text NOT NULL,
+            model text NOT NULL,
+            reasoning_effort text,
+            endpoint_id text,
+            display_label text,
+            enabled boolean NOT NULL DEFAULT true,
+            created_at timestamptz NOT NULL DEFAULT now())""")
+        conn.execute("INSERT INTO schema_versions VALUES (15) ON CONFLICT DO NOTHING")
 
 
 def save_snapshot(snapshot: dict):
@@ -295,3 +311,109 @@ def trace_overlay(state: dict | None) -> dict | None:
     if not trace:
         return state
     return {**state, "trace": trace}
+
+
+def list_model_endpoints() -> list[dict]:
+    if not os.environ.get("DATABASE_URL"):
+        return []
+    try:
+        with connection() as conn:
+            rows = conn.execute(
+                "SELECT id, display_name, base_url, auth_required FROM model_endpoints ORDER BY display_name, id"
+            ).fetchall()
+    except psycopg.Error:
+        return []
+    return [
+        {"id": row[0], "display_name": row[1], "base_url": row[2], "auth_required": bool(row[3])}
+        for row in rows
+    ]
+
+
+def save_model_endpoint(endpoint_id: str, display_name: str, base_url: str, auth_required: bool) -> dict:
+    with connection() as conn:
+        conn.execute(
+            """INSERT INTO model_endpoints(id, display_name, base_url, auth_required)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT(id) DO UPDATE SET
+                display_name=excluded.display_name,
+                base_url=excluded.base_url,
+                auth_required=excluded.auth_required""",
+            (endpoint_id, display_name, base_url, auth_required),
+        )
+    return {
+        "id": endpoint_id,
+        "display_name": display_name,
+        "base_url": base_url,
+        "auth_required": auth_required,
+    }
+
+
+def delete_model_endpoint(endpoint_id: str) -> bool:
+    with connection() as conn:
+        conn.execute("DELETE FROM custom_models WHERE endpoint_id=%s", (endpoint_id,))
+        deleted = conn.execute("DELETE FROM model_endpoints WHERE id=%s", (endpoint_id,)).rowcount
+    return bool(deleted)
+
+
+def list_custom_models(enabled_only: bool = False) -> list[dict]:
+    if not os.environ.get("DATABASE_URL"):
+        return []
+    query = (
+        "SELECT id, provider, model, reasoning_effort, endpoint_id, display_label, enabled "
+        "FROM custom_models" + (" WHERE enabled=true" if enabled_only else "") + " ORDER BY created_at, id"
+    )
+    try:
+        with connection() as conn:
+            rows = conn.execute(query).fetchall()
+    except psycopg.Error:
+        return []
+    return [
+        {
+            "id": row[0],
+            "provider": row[1],
+            "model": row[2],
+            **({"reasoning_effort": row[3]} if row[3] else {}),
+            **({"endpoint_id": row[4]} if row[4] else {}),
+            **({"display_label": row[5]} if row[5] else {}),
+            "enabled": bool(row[6]),
+        }
+        for row in rows
+    ]
+
+
+def save_custom_model(
+    model_id: str,
+    provider: str,
+    model: str,
+    reasoning_effort: str | None = None,
+    endpoint_id: str | None = None,
+    display_label: str | None = None,
+) -> dict:
+    with connection() as conn:
+        conn.execute(
+            """INSERT INTO custom_models(id, provider, model, reasoning_effort, endpoint_id, display_label, enabled)
+            VALUES (%s, %s, %s, %s, %s, %s, true)
+            ON CONFLICT(id) DO UPDATE SET
+                provider=excluded.provider,
+                model=excluded.model,
+                reasoning_effort=excluded.reasoning_effort,
+                endpoint_id=excluded.endpoint_id,
+                display_label=excluded.display_label,
+                enabled=true""",
+            (model_id, provider, model, reasoning_effort, endpoint_id, display_label),
+        )
+    return {
+        "id": model_id,
+        "provider": provider,
+        "model": model,
+        **({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
+        **({"endpoint_id": endpoint_id} if endpoint_id else {}),
+        **({"display_label": display_label} if display_label else {}),
+        "enabled": True,
+    }
+
+
+def delete_custom_model(model_id: str) -> bool:
+    with connection() as conn:
+        deleted = conn.execute("DELETE FROM custom_models WHERE id=%s", (model_id,)).rowcount
+    return bool(deleted)

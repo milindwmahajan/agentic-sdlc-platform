@@ -6,16 +6,21 @@ Provider selection is explicit; there is no silent cross-provider fallback.
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
+from urllib.parse import quote
 
 import httpx
 
 from . import diagnostics, tracing
 from .policy import GateError, profile
+from .url_policy import assert_safe_resolved_host
 
 ROLES = ("planner", "implementer", "test_author", "code_review", "security_review")
+_FENCE_RE = re.compile(r"^```(?:json)?\s*\n(.*?)\n```\s*$", re.DOTALL | re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -25,6 +30,7 @@ class ModelRequest:
     user: str
     max_output_tokens: int
     reasoning_effort: str | None = None
+    base_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -58,8 +64,24 @@ def post(url: str, headers: dict, body: dict) -> dict:
     return response.json()
 
 
+def get_json(url: str, headers: dict) -> dict:
+    with httpx.Client(timeout=20, follow_redirects=False) as client:
+        response = client.get(url, headers=headers)
+    if response.status_code != 200:
+        raise GateError(f"Model access check failed (HTTP {response.status_code}); no generation was started")
+    if len(response.content) > 2_000_000:
+        raise GateError("Provider model listing exceeds size limit")
+    return response.json()
+
+
+def strip_json_fences(text: str) -> str:
+    cleaned = text.strip()
+    match = _FENCE_RE.match(cleaned)
+    return match.group(1).strip() if match else cleaned
+
+
 def json_object(text: str) -> dict:
-    value = json.loads(text)
+    value = json.loads(strip_json_fences(text))
     if not isinstance(value, dict):
         raise GateError("Model must return a JSON object")
     return value
@@ -106,6 +128,20 @@ class OpenAIProvider:
             usage,
         )
 
+    def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
+        url = "https://api.openai.com/v1/models/" + quote(model, safe="")
+        get_json(url, {"Authorization": f"Bearer {api_key}"})
+
+    def list_models(self, api_key: str, base_url: str | None = None) -> list[str]:
+        payload = get_json("https://api.openai.com/v1/models", {"Authorization": f"Bearer {api_key}"})
+        return sorted(
+            {
+                item["id"]
+                for item in payload.get("data", [])
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
+            }
+        )
+
 
 class AnthropicProvider:
     def generate(self, request: ModelRequest, api_key: str) -> ModelResponse:
@@ -148,19 +184,250 @@ class AnthropicProvider:
             usage,
         )
 
+    def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
+        url = "https://api.anthropic.com/v1/models/" + quote(model, safe="")
+        get_json(url, {"x-api-key": api_key, "anthropic-version": "2023-06-01"})
 
-PROVIDERS: dict[str, ModelProvider] = {"openai": OpenAIProvider(), "anthropic": AnthropicProvider()}
+    def list_models(self, api_key: str, base_url: str | None = None) -> list[str]:
+        payload = get_json(
+            "https://api.anthropic.com/v1/models",
+            {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+        )
+        return sorted(
+            {
+                item["id"]
+                for item in payload.get("data", [])
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
+            }
+        )
+
+
+class GeminiProvider:
+    def generate(self, request: ModelRequest, api_key: str) -> ModelResponse:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + quote(request.model, safe="")
+            + ":generateContent"
+        )
+        response = post(
+            url,
+            {"x-goog-api-key": api_key},
+            {
+                "systemInstruction": {"parts": [{"text": request.system}]},
+                "contents": [{"role": "user", "parts": [{"text": request.user}]}],
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "maxOutputTokens": request.max_output_tokens,
+                },
+            },
+        )
+        raw = response.get("usageMetadata", {})
+        diagnostics.emit(
+            "provider_response",
+            response_id=diagnostics.identifier(response.get("responseId")),
+            input_tokens=raw.get("promptTokenCount"),
+            output_tokens=raw.get("candidatesTokenCount"),
+            total_tokens=raw.get("totalTokenCount"),
+        )
+        candidates = response.get("candidates") or []
+        if not candidates or candidates[0].get("finishReason") != "STOP":
+            raise GateError("Model response incomplete or refused; refusing partial output")
+        parts = candidates[0].get("content", {}).get("parts") or []
+        text = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
+        if not text:
+            raise GateError("Unexpected Gemini content; only JSON text is accepted")
+        usage = {
+            "input_tokens": raw.get("promptTokenCount"),
+            "output_tokens": raw.get("candidatesTokenCount"),
+            "total_tokens": raw.get("totalTokenCount"),
+            "provider_usage": raw,
+        }
+        return ModelResponse(
+            json_object(text),
+            response.get("modelVersion", request.model),
+            response.get("responseId"),
+            usage,
+        )
+
+    def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
+        url = "https://generativelanguage.googleapis.com/v1beta/models/" + quote(model, safe="")
+        get_json(url, {"x-goog-api-key": api_key})
+
+    def list_models(self, api_key: str, base_url: str | None = None) -> list[str]:
+        payload = get_json(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            {"x-goog-api-key": api_key},
+        )
+        names = set()
+        for item in payload.get("models", []):
+            if not isinstance(item, dict):
+                continue
+            methods = item.get("supportedGenerationMethods")
+            if methods is not None and "generateContent" not in methods:
+                continue
+            raw_name = item.get("name", "")
+            if isinstance(raw_name, str) and raw_name.strip():
+                names.add(raw_name.removeprefix("models/"))
+        return sorted(names)
+
+
+class OpenAICompatibleProvider:
+    def generate(self, request: ModelRequest, api_key: str) -> ModelResponse:
+        if not request.base_url:
+            raise GateError("OpenAI-compatible endpoint requires a registered base URL")
+        safe_base = assert_safe_resolved_host(request.base_url)
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        response = post(
+            f"{safe_base}/chat/completions",
+            headers,
+            {
+                "model": request.model,
+                "messages": [
+                    {"role": "system", "content": request.system},
+                    {"role": "user", "content": request.user},
+                ],
+                "response_format": {"type": "json_object"},
+                "max_tokens": request.max_output_tokens,
+            },
+        )
+        diagnostics.emit(
+            "provider_response",
+            response_id=diagnostics.identifier(response.get("id")),
+            input_tokens=response.get("usage", {}).get("prompt_tokens"),
+            output_tokens=response.get("usage", {}).get("completion_tokens"),
+            total_tokens=response.get("usage", {}).get("total_tokens"),
+        )
+        choice = response["choices"][0]
+        if choice.get("finish_reason") not in {"stop", None} or choice.get("message", {}).get("refusal"):
+            raise GateError("Model response incomplete or refused; refusing partial output")
+        raw = response.get("usage", {})
+        usage = {
+            "input_tokens": raw.get("prompt_tokens"),
+            "output_tokens": raw.get("completion_tokens"),
+            "total_tokens": raw.get("total_tokens"),
+            "provider_usage": raw,
+        }
+        return ModelResponse(
+            json_object(choice["message"]["content"]),
+            response.get("model", request.model),
+            response.get("id"),
+            usage,
+        )
+
+    def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
+        if not base_url:
+            raise GateError("OpenAI-compatible endpoint requires a registered base URL")
+        safe_base = assert_safe_resolved_host(base_url)
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        payload = get_json(f"{safe_base}/models", headers)
+        models_list = [
+            item.get("id")
+            for item in payload.get("data", [])
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        ]
+        if models_list and model not in models_list:
+            raise GateError(f"Model {model!r} was not listed by {safe_base}/models")
+
+    def list_models(self, api_key: str, base_url: str | None = None) -> list[str]:
+        if not base_url:
+            raise GateError("OpenAI-compatible endpoint requires a registered base URL")
+        safe_base = assert_safe_resolved_host(base_url)
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        payload = get_json(f"{safe_base}/models", headers)
+        return sorted(
+            {
+                item["id"]
+                for item in payload.get("data", [])
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
+            }
+        )
+
+
+PROVIDERS: dict[str, ModelProvider] = {
+    "openai": OpenAIProvider(),
+    "anthropic": AnthropicProvider(),
+    "gemini": GeminiProvider(),
+    "openai_compatible": OpenAICompatibleProvider(),
+}
+
+
+def _provider_file_secrets() -> dict[str, str]:
+    candidates = []
+    if os.environ.get("SDLC_PROVIDERS_ENV_FILE"):
+        candidates.append(Path(os.environ["SDLC_PROVIDERS_ENV_FILE"]))
+    candidates.extend([Path("/run/sdlc-providers/providers.env"), Path(".secrets/providers/providers.env")])
+    values: dict[str, str] = {}
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        try:
+            text = candidate.read_text()
+        except OSError:
+            continue
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip("\"'")
+            if key and value:
+                values[key] = value
+        break
+    return values
+
+
+def _lookup_secret(env_name: str) -> str:
+    direct = os.environ.get(env_name, "").strip()
+    if direct:
+        return direct
+    return _provider_file_secrets().get(env_name, "").strip()
+
+
+def all_provider_secret_values() -> list[str]:
+    secrets = list(_provider_file_secrets().values())
+    for key, value in os.environ.items():
+        if (key.startswith("LIVE_") and key.endswith("_API_KEY")) and value.strip():
+            secrets.append(value.strip())
+    return sorted({s for s in secrets if len(s) >= 6}, key=len, reverse=True)
+
+
+def _catalog_fallback_default() -> tuple[str, str] | None:
+    from .catalog import raw_catalog_entries
+
+    for entry in raw_catalog_entries():
+        provider = entry.get("provider")
+        model = entry.get("model")
+        if (
+            not isinstance(provider, str)
+            or provider not in PROVIDERS
+            or not isinstance(model, str)
+            or not model
+        ):
+            continue
+        try:
+            credential(provider)
+            return provider, model
+        except GateError:
+            continue
+    return None
 
 
 def configuration() -> dict:
     default_provider = os.environ.get("LIVE_MODEL_PROVIDER", "openai").lower()
     default_model = os.environ.get("LIVE_MODEL", "")
+    if not default_model:
+        fallback = _catalog_fallback_default()
+        if fallback:
+            default_provider, default_model = fallback
     roles = {}
     for role in ROLES:
         provider = os.environ.get(f"LIVE_{role.upper()}_PROVIDER", default_provider).lower()
         model = os.environ.get(f"LIVE_{role.upper()}_MODEL", default_model)
         if provider not in PROVIDERS or not model:
-            raise GateError("Select a supported provider (openai or anthropic) and model ID for each role")
+            raise GateError(
+                "Select a supported provider (openai, anthropic, gemini, or openai_compatible) and model ID for each role"
+            )
         if provider != default_provider and not os.environ.get(f"LIVE_{role.upper()}_MODEL"):
             raise GateError("A per-role provider override also requires its model ID")
         roles[role] = {"provider": provider, "model": model}
@@ -180,11 +447,27 @@ def configuration() -> dict:
     }
 
 
-def credential(provider: str) -> str:
-    # Separate credential slots prevent accidentally forwarding an OpenAI key to Anthropic.
-    key = os.environ.get(f"LIVE_{provider.upper()}_API_KEY", "")
+def credential(provider: str, slot: str | None = None, auth_required: bool = True) -> str:
+    # Separate credential slots prevent accidentally forwarding one vendor's key to another.
+    if provider == "openai_compatible":
+        if slot:
+            safe_slot = re.sub(r"[^A-Z0-9]+", "_", slot.upper()).strip("_")
+            if safe_slot:
+                slot_key = _lookup_secret(f"LIVE_COMPAT_{safe_slot}_API_KEY")
+                if slot_key:
+                    return slot_key
+        compat_key = _lookup_secret("LIVE_OPENAI_COMPATIBLE_API_KEY")
+        if compat_key:
+            return compat_key
+        if not auth_required:
+            return ""
+        slot_hint = (
+            f"LIVE_COMPAT_{re.sub(r'[^A-Z0-9]+', '_', slot.upper()).strip('_')}_API_KEY or " if slot else ""
+        )
+        raise GateError(f"Configure {slot_hint}LIVE_OPENAI_COMPATIBLE_API_KEY locally")
+    key = _lookup_secret(f"LIVE_{provider.upper()}_API_KEY")
     if provider == "openai" and not key:
-        key = os.environ.get("LIVE_MODEL_API_KEY", "")  # compatibility with the initial local template
+        key = _lookup_secret("LIVE_MODEL_API_KEY")  # compatibility with the initial local template
     if not key:
         raise GateError(f"Configure LIVE_{provider.upper()}_API_KEY locally")
     return key
@@ -202,7 +485,11 @@ class Model:
         if role not in config["roles"]:
             raise GateError("Unknown agent role")
         selected = config["roles"][role]
-        key = credential(selected["provider"])
+        key = credential(
+            selected["provider"],
+            slot=selected.get("endpoint_id"),
+            auth_required=selected.get("auth_required", True),
+        )
         payload = json.dumps({k: v for k, v in context.items() if k != "_model_config"}, ensure_ascii=False)
         if len(payload.encode()) > config["max_context_bytes"]:
             raise GateError("Model context exceeds the approved limit")
@@ -236,6 +523,7 @@ class Model:
                         payload,
                         config["max_output_tokens"],
                         selected.get("reasoning_effort"),
+                        selected.get("base_url"),
                     ),
                     key,
                 )

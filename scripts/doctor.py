@@ -21,7 +21,12 @@ def main():
 
     capacity = disk(str(ROOT))
     record("Host disk", capacity["status"] != "blocked", capacity)
-    for file in [ROOT / ".secrets/live.env", ROOT / ".secrets/webhooks.env", ROOT / ".secrets/operator.env"]:
+    for file in [
+        ROOT / ".secrets/live.env",
+        ROOT / ".secrets/webhooks.env",
+        ROOT / ".secrets/operator.env",
+        ROOT / ".secrets/providers/providers.env",
+    ]:
         if not file.exists():
             record(file.name, file.name != "live.env", "Not configured")
         else:

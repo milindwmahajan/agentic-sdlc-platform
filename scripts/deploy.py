@@ -1,5 +1,6 @@
 """Safe local rebuild: prune only dangling platform-owned images, never volumes."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,9 @@ def main():
         return 1
     if free < 5:
         print("Warning: less than 5 GiB free. Monitor build disk use.", flush=True)
+    providers_dir = ROOT / ".secrets" / "providers"
+    providers_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(providers_dir, 0o700)
     try:
         result = subprocess.run(
             [
