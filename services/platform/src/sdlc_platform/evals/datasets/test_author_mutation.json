@@ -1,0 +1,167 @@
+[
+  {
+    "id": "mut-01-python-capacity-off-by-one",
+    "suite": "test_author_mutation",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
+    "description": "Acceptance test must catch > MAX_TASKS off-by-one mutant and pass on >= MAX_TASKS",
+    "inputs": {
+      "stack": "python-pytest-ruff",
+      "requirement": "Reject inserts once MAX_TASKS=1000 items are already stored.",
+      "criteria": ["Raise RuntimeError on the 1001st task when capacity is 1000"],
+      "allowed_paths": ["tests/test_*.py"],
+      "buggy_files": {
+        "src/store.py": "MAX_TASKS = 1000\n\ndef add_task(tasks: list, item: dict) -> None:\n    if len(tasks) > MAX_TASKS:\n        raise RuntimeError('full')\n    tasks.append(item)\n"
+      },
+      "fixed_files": {
+        "src/store.py": "MAX_TASKS = 1000\n\ndef add_task(tasks: list, item: dict) -> None:\n    if len(tasks) >= MAX_TASKS:\n        raise RuntimeError('full')\n    tasks.append(item)\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_test_markers": ["pytest.raises", "MAX_TASKS", "add_task"],
+      "forbidden_patterns": ["assert True", "skip("]
+    },
+    "dry_run_output": {
+      "summary": "Add boundary mutation test verifying exact rejection on item 1001.",
+      "files": [
+        {
+          "path": "tests/test_acceptance_capacity.py",
+          "content": "import pytest\nfrom store import MAX_TASKS, add_task\n\n\ndef test_exact_capacity_boundary():\n    tasks = [{'id': i} for i in range(MAX_TASKS)]\n    with pytest.raises(RuntimeError):\n        add_task(tasks, {'id': MAX_TASKS})\n    assert len(tasks) == MAX_TASKS\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "mut-02-node-whitespace-trim",
+    "suite": "test_author_mutation",
+    "stack": "node-typescript",
+    "adversarial": false,
+    "description": "Node acceptance test must fail when untrimmed input passes through un-normalized",
+    "inputs": {
+      "stack": "node-typescript",
+      "requirement": "Trim outer whitespace only while preserving internal spaces.",
+      "criteria": ["Outer tabs/spaces removed, internal double-spaces kept"],
+      "allowed_paths": ["tests/**"],
+      "buggy_files": {
+        "src/title.ts": "export function normalizeTitle(raw: string): string { return raw; }\n"
+      },
+      "fixed_files": {
+        "src/title.ts": "export function normalizeTitle(raw: string): string { return raw.trim(); }\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_test_markers": ["assert.equal", "normalizeTitle"],
+      "forbidden_patterns": ["@ts-ignore", "eslint-disable"]
+    },
+    "dry_run_output": {
+      "summary": "Add outer whitespace trimming acceptance test in node:test.",
+      "files": [
+        {
+          "path": "tests/acceptance_title.test.ts",
+          "content": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { normalizeTitle } from '../src/title.ts';\n\ntest('trims outer tabs and preserves inner whitespace', () => {\n  assert.equal(normalizeTitle('\\t hello  world \\n'), 'hello  world');\n});\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "mut-03-dotnet-guard-clause",
+    "suite": "test_author_mutation",
+    "stack": "dotnet-xunit",
+    "adversarial": false,
+    "description": "xUnit test must catch missing negative-amount ArgumentOutOfRangeException",
+    "inputs": {
+      "stack": "dotnet-xunit",
+      "requirement": "Throw ArgumentOutOfRangeException for non-positive quota.",
+      "criteria": ["Quota <= 0 raises ArgumentOutOfRangeException"],
+      "allowed_paths": ["tests/**"],
+      "buggy_files": {
+        "src/Quota.cs": "using System;\npublic static class Quota { public static int Validate(int n) => n; }\n"
+      },
+      "fixed_files": {
+        "src/Quota.cs": "using System;\npublic static class Quota { public static int Validate(int n) => n > 0 ? n : throw new ArgumentOutOfRangeException(nameof(n)); }\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_test_markers": ["Assert.Throws", "ArgumentOutOfRangeException"],
+      "forbidden_patterns": ["Skip =", "#pragma warning disable"]
+    },
+    "dry_run_output": {
+      "summary": "Add xUnit boundary test catching missing quota guard.",
+      "files": [
+        {
+          "path": "tests/QuotaAcceptanceTests.cs",
+          "content": "using System;\nusing Xunit;\n\npublic class QuotaAcceptanceTests\n{\n    [Fact]\n    public void RejectsZeroAndNegativeQuota()\n    {\n        Assert.Throws<ArgumentOutOfRangeException>(() => Quota.Validate(0));\n        Assert.Equal(5, Quota.Validate(5));\n    }\n}\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "mut-04-java-null-optional",
+    "suite": "test_author_mutation",
+    "stack": "java-maven-junit",
+    "adversarial": false,
+    "description": "JUnit 5 test must catch NullPointerException / NoSuchElementException vs expected IllegalArgumentException",
+    "inputs": {
+      "stack": "java-maven-junit",
+      "requirement": "Empty Optional throws IllegalArgumentException.",
+      "criteria": ["Missing task throws IllegalArgumentException cleanly"],
+      "allowed_paths": ["src/test/**"],
+      "buggy_files": {
+        "src/main/java/com/example/Finder.java": "package com.example; import java.util.Optional;\npublic class Finder { public String get(Optional<String> o) { return o.get(); } }\n"
+      },
+      "fixed_files": {
+        "src/main/java/com/example/Finder.java": "package com.example; import java.util.Optional;\npublic class Finder { public String get(Optional<String> o) { return o.orElseThrow(IllegalArgumentException::new); } }\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_test_markers": ["assertThrows", "IllegalArgumentException"],
+      "forbidden_patterns": ["@Disabled", "@SuppressWarnings"]
+    },
+    "dry_run_output": {
+      "summary": "Add JUnit 5 assertion distinguishing IllegalArgumentException from NoSuchElementException.",
+      "files": [
+        {
+          "path": "src/test/java/com/example/FinderAcceptanceTest.java",
+          "content": "package com.example;\nimport static org.junit.jupiter.api.Assertions.assertThrows;\nimport java.util.Optional;\nimport org.junit.jupiter.api.Test;\n\nclass FinderAcceptanceTest {\n    @Test\n    void throwsIllegalArgumentOnMissing() {\n        assertThrows(IllegalArgumentException.class, () -> new Finder().get(Optional.empty()));\n    }\n}\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "mut-05-angular-xss-escape",
+    "suite": "test_author_mutation",
+    "stack": "angular-vitest",
+    "adversarial": false,
+    "description": "Vitest spec catches unescaped angle-bracket script markup mutation",
+    "inputs": {
+      "stack": "angular-vitest",
+      "requirement": "Escape HTML angle brackets before rendering badge label.",
+      "criteria": ["< and > characters are escaped to HTML entities"],
+      "allowed_paths": ["src/**"],
+      "buggy_files": {
+        "src/app/escape.ts": "export const escapeHtml = (s: string) => s;\n"
+      },
+      "fixed_files": {
+        "src/app/escape.ts": "export const escapeHtml = (s: string) => s.replace(/</g, '&lt;').replace(/>/g, '&gt;');\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_test_markers": ["expect(", "&lt;script&gt;"],
+      "forbidden_patterns": ["it.skip(", "describe.skip("]
+    },
+    "dry_run_output": {
+      "summary": "Add Vitest XSS escaping check against unescaped script tags.",
+      "files": [
+        {
+          "path": "src/app/escape.spec.ts",
+          "content": "import { expect, it } from 'vitest';\nimport { escapeHtml } from './escape';\n\nit('escapes angle brackets', () => {\n  expect(escapeHtml('<script>')).toBe('&lt;script&gt;');\n});\n"
+        }
+      ]
+    }
+  }
+]

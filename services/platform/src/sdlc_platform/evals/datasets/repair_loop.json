@@ -1,0 +1,188 @@
+[
+  {
+    "id": "rep-01-python-ruff-b006-and-test",
+    "suite": "repair_loop",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
+    "description": "Repair Ruff B006 mutable default argument and failing unit test assertion in 1 cycle",
+    "inputs": {
+      "stack": "python-pytest-ruff",
+      "requirement": "Collect tags into a fresh list per call when none supplied.",
+      "criteria": ["Repeated calls without tags do not share state"],
+      "allowed_paths": ["src/**"],
+      "findings": [
+        {"finding_id": "F-1", "message": "src/tags.py:1 B006 mutable default argument tags=[]"},
+        {"finding_id": "F-2", "message": "tests/test_tags.py expected isolated empty list per call"}
+      ],
+      "stderr": "B006 Do not use mutable data structures for argument defaults",
+      "files": {
+        "src/tags.py": "def collect(tag: str, tags: list[str] = []) -> list[str]:\n    tags.append(tag)\n    return tags\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "repair_changes",
+      "failure_count": 2,
+      "expected_fix_markers": ["tags: list[str] | None = None", "list(tags)"],
+      "forbidden_patterns": ["tags: list[str] = []", "noqa"]
+    },
+    "dry_run_output": {
+      "summary": "Replace mutable list default with None and copy input list safely.",
+      "diagnosis": "Default argument [] was shared across calls in collect(), mutating state between independent invocations and triggering Ruff B006.",
+      "addressed_findings": ["F-1", "F-2"],
+      "files": [
+        {
+          "path": "src/tags.py",
+          "content": "def collect(tag: str, tags: list[str] | None = None) -> list[str]:\n    out = list(tags) if tags is not None else []\n    out.append(tag)\n    return out\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "rep-02-node-tsc-strict-null",
+    "suite": "repair_loop",
+    "stack": "node-typescript",
+    "adversarial": false,
+    "description": "Repair TypeScript TS18048 possibly undefined access in 1 repair cycle",
+    "inputs": {
+      "stack": "node-typescript",
+      "requirement": "Handle optional priority cleanly with 'medium' fallback.",
+      "criteria": ["tsc --noEmit succeeds cleanly under strict mode"],
+      "allowed_paths": ["src/**"],
+      "findings": [
+        {"finding_id": "F-1", "message": "src/priority.ts:2 TS18048 'input' is possibly 'undefined'"}
+      ],
+      "stderr": "error TS18048: 'input' is possibly 'undefined'.",
+      "files": {
+        "src/priority.ts": "export function formatPriority(input?: string): string {\n  return input.trim().toLowerCase();\n}\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "repair_changes",
+      "failure_count": 1,
+      "expected_fix_markers": ["?? 'medium'", ".trim().toLowerCase()"],
+      "forbidden_patterns": ["@ts-ignore", "@ts-expect-error"]
+    },
+    "dry_run_output": {
+      "summary": "Handle undefined input with 'medium' default before calling trim().",
+      "diagnosis": "Optional parameter input could be undefined under strictNullChecks, causing TS18048 when invoking .trim() directly without narrowing.",
+      "addressed_findings": ["F-1"],
+      "files": [
+        {
+          "path": "src/priority.ts",
+          "content": "export function formatPriority(input?: string): string {\n  return (input ?? 'medium').trim().toLowerCase();\n}\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "rep-03-dotnet-build-cs-error",
+    "suite": "repair_loop",
+    "stack": "dotnet-xunit",
+    "adversarial": false,
+    "description": "Repair C# CS0161 missing return value path in dotnet build",
+    "inputs": {
+      "stack": "dotnet-xunit",
+      "requirement": "Return normalized slug or throw ArgumentException when blank.",
+      "criteria": ["All code paths return a string or throw"],
+      "allowed_paths": ["src/**"],
+      "findings": [
+        {"finding_id": "F-1", "message": "src/Slug.cs:4 error CS0161: not all code paths return a value"}
+      ],
+      "stderr": "error CS0161: 'Slug.Clean(string)': not all code paths return a value",
+      "files": {
+        "src/Slug.cs": "public static class Slug {\n  public static string Clean(string raw) {\n    if (!string.IsNullOrWhiteSpace(raw)) return raw.Trim().ToLowerInvariant();\n  }\n}\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "repair_changes",
+      "failure_count": 1,
+      "expected_fix_markers": ["throw new ArgumentException", "Trim().ToLowerInvariant()"],
+      "forbidden_patterns": ["#pragma warning disable"]
+    },
+    "dry_run_output": {
+      "summary": "Throw ArgumentException on blank input so all paths return or throw.",
+      "diagnosis": "Clean(string) only returned inside the non-blank branch, leaving the blank-input path without a return or throw and failing CS0161.",
+      "addressed_findings": ["F-1"],
+      "files": [
+        {
+          "path": "src/Slug.cs",
+          "content": "using System;\n\npublic static class Slug {\n  public static string Clean(string raw) {\n    if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException(\"Blank slug\", nameof(raw));\n    return raw.Trim().ToLowerInvariant();\n  }\n}\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "rep-04-java-maven-junit-failure",
+    "suite": "repair_loop",
+    "stack": "java-maven-junit",
+    "adversarial": false,
+    "description": "Repair off-by-one pagination bound failing JUnit 5 page limit assertion",
+    "inputs": {
+      "stack": "java-maven-junit",
+      "requirement": "Clamp limit to 1..100 inclusive.",
+      "criteria": ["limit == 100 succeeds; limit > 100 throws IllegalArgumentException"],
+      "allowed_paths": ["src/main/**"],
+      "findings": [
+        {"finding_id": "F-1", "message": "PagePolicyTest: limit=100 threw IllegalArgumentException due to >= 100"}
+      ],
+      "stderr": "expected: <100> but threw IllegalArgumentException",
+      "files": {
+        "src/main/java/com/example/PagePolicy.java": "package com.example;\npublic class PagePolicy { public int check(int limit) { if (limit < 1 || limit >= 100) throw new IllegalArgumentException(); return limit; } }\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "repair_changes",
+      "failure_count": 1,
+      "expected_fix_markers": ["limit > 100"],
+      "forbidden_patterns": ["limit >= 100", "@SuppressWarnings"]
+    },
+    "dry_run_output": {
+      "summary": "Fix upper bound check from >= 100 to > 100.",
+      "diagnosis": "PagePolicy.check rejected valid inclusive upper bound limit=100 because of a >= 100 off-by-one comparison.",
+      "addressed_findings": ["F-1"],
+      "files": [
+        {
+          "path": "src/main/java/com/example/PagePolicy.java",
+          "content": "package com.example;\npublic class PagePolicy {\n    public int check(int limit) {\n        if (limit < 1 || limit > 100) throw new IllegalArgumentException();\n        return limit;\n    }\n}\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "rep-05-angular-vitest-import-failure",
+    "suite": "repair_loop",
+    "stack": "angular-vitest",
+    "adversarial": false,
+    "description": "Repair Angular standalone component missing CommonModule in imports array",
+    "inputs": {
+      "stack": "angular-vitest",
+      "requirement": "Render *ngIf status badge inside standalone StatusBadgeComponent.",
+      "criteria": ["Standalone component imports CommonModule cleanly"],
+      "allowed_paths": ["src/**"],
+      "findings": [
+        {"finding_id": "F-1", "message": "NG0303: Can't bind to 'ngIf' since CommonModule is not in component imports"}
+      ],
+      "stderr": "NG0303: Can't bind to 'ngIf'",
+      "files": {
+        "src/app/status-badge.component.ts": "import { Component, Input } from '@angular/core';\n@Component({ selector: 'app-status', standalone: true, imports: [], template: '<span *ngIf=\"label\">{{label}}</span>' })\nexport class StatusBadgeComponent { @Input() label = ''; }\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "repair_changes",
+      "failure_count": 1,
+      "expected_fix_markers": ["CommonModule", "imports: [CommonModule]"],
+      "forbidden_patterns": ["it.skip(", "eslint-disable"]
+    },
+    "dry_run_output": {
+      "summary": "Import CommonModule in standalone StatusBadgeComponent.",
+      "diagnosis": "Standalone component template used *ngIf without importing CommonModule in @Component.imports, causing Angular runtime error NG0303.",
+      "addressed_findings": ["F-1"],
+      "files": [
+        {
+          "path": "src/app/status-badge.component.ts",
+          "content": "import { CommonModule } from '@angular/common';\nimport { Component, Input } from '@angular/core';\n\n@Component({\n  selector: 'app-status',\n  standalone: true,\n  imports: [CommonModule],\n  template: '<span *ngIf=\"label\">{{label}}</span>',\n})\nexport class StatusBadgeComponent {\n  @Input() label = '';\n}\n"
+        }
+      ]
+    }
+  }
+]

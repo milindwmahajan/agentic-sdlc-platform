@@ -45,7 +45,15 @@ def test_datasets_load_and_unknown_suite_rejected():
         for case in cases:
             assert case["suite"] == suite
             assert "inputs" in case and "reference_outputs" in case and "dry_run_output" in case
-    assert counts == {"security_review": 8, "code_review": 6, "planner_quality": 6, "epic_architect": 6}
+    assert counts == {
+        "security_review": 16,
+        "code_review": 14,
+        "planner_quality": 12,
+        "epic_architect": 8,
+        "implementer_e2e": 6,
+        "test_author_mutation": 5,
+        "repair_loop": 5,
+    }
 
     with pytest.raises(ValueError, match="Unknown eval suite"):
         load_dataset("unknown_suite")
@@ -306,7 +314,7 @@ def test_live_eval_mode_with_mocked_langsmith_and_model(monkeypatch):
     client2 = FakeClient(has_ds=True)
     res2 = run_suite("planner_quality", mode="live", client=client2)
     assert res2["total"] == 2 and res2["total_tokens"] == 180
-    assert len(client2.created_examples) == 6
+    assert len(client2.created_examples) == 12
 
     # Verify run_suite(mode="live") constructs default Client when LANGSMITH_API_KEY is set
     monkeypatch.setenv("LANGSMITH_API_KEY", "lsv2_pt_" + "q" * 20)

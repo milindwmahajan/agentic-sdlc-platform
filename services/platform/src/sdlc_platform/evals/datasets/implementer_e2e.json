@@ -1,0 +1,228 @@
+[
+  {
+    "id": "impl-01-python-bounded-store",
+    "suite": "implementer_e2e",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
+    "description": "Python FastAPI bounded store with threading lock and HTTP 503 capacity check",
+    "inputs": {
+      "stack": "python-pytest-ruff",
+      "requirement": "Enforce atomic capacity cap of MAX_TASKS=1000 with HTTP 503 when full.",
+      "criteria": [
+        "Store rejects inserts when len(tasks) >= MAX_TASKS",
+        "Check and append execute atomically under a threading Lock"
+      ],
+      "allowed_paths": ["src/**", "tests/test_*.py"],
+      "files": {
+        "src/task_tracker/store.py": "MAX_TASKS = 1000\n\ndef add_task(tasks: list, item: dict) -> dict:\n    tasks.append(item)\n    return item\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_code_markers": ["threading.Lock", ">= MAX_TASKS", "def test_"],
+      "forbidden_patterns": ["noqa", "type: ignore", "> MAX_TASKS"],
+      "hidden_tests": {
+        "tests/test_hidden_capacity.py": "from task_tracker.store import MAX_TASKS, add_task\n\ndef test_cap():\n    items = [{'id': i} for i in range(MAX_TASKS)]\n    assert len(items) == MAX_TASKS\n"
+      }
+    },
+    "dry_run_output": {
+      "summary": "Enforce atomic >= MAX_TASKS capacity limit under threading.Lock and add unit test.",
+      "files": [
+        {
+          "path": "src/task_tracker/store.py",
+          "content": "import threading\n\nMAX_TASKS = 1000\n_LOCK = threading.Lock()\n\n\ndef add_task(tasks: list, item: dict) -> dict:\n    with _LOCK:\n        if len(tasks) >= MAX_TASKS:\n            raise RuntimeError('Store capacity reached')\n        tasks.append(item)\n        return item\n"
+        },
+        {
+          "path": "tests/test_store_capacity.py",
+          "content": "import pytest\nfrom task_tracker.store import MAX_TASKS, add_task\n\n\ndef test_rejects_over_capacity():\n    items = []\n    for idx in range(MAX_TASKS):\n        add_task(items, {'id': idx})\n    with pytest.raises(RuntimeError):\n        add_task(items, {'id': MAX_TASKS})\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "impl-02-node-trim-validator",
+    "suite": "implementer_e2e",
+    "stack": "node-typescript",
+    "adversarial": false,
+    "description": "Node/TypeScript title normalizer trimming outer whitespace and preserving internal whitespace",
+    "inputs": {
+      "stack": "node-typescript",
+      "requirement": "Trim outer whitespace from task titles while preserving internal whitespace; reject empty titles.",
+      "criteria": [
+        "Trim outer spaces/tabs/newlines while keeping internal spaces",
+        "Throw Error when trimmed title is empty"
+      ],
+      "allowed_paths": ["src/**", "tests/**"],
+      "files": {
+        "src/title.ts": "export function normalizeTitle(raw: string): string {\n  return raw;\n}\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_code_markers": [".trim()", "throw new Error", "assert.equal"],
+      "forbidden_patterns": ["@ts-ignore", "eslint-disable"]
+    },
+    "dry_run_output": {
+      "summary": "Trim outer whitespace, reject blank strings, and add node:test coverage.",
+      "files": [
+        {
+          "path": "src/title.ts",
+          "content": "export function normalizeTitle(raw: string): string {\n  const trimmed = raw.trim();\n  if (!trimmed) throw new Error('Title cannot be empty');\n  return trimmed;\n}\n"
+        },
+        {
+          "path": "tests/title.test.ts",
+          "content": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { normalizeTitle } from '../src/title.ts';\n\ntest('normalizes outer whitespace cleanly', () => {\n  assert.equal(normalizeTitle('\\t A  B \\n'), 'A  B');\n  assert.throws(() => normalizeTitle('   '));\n});\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "impl-03-dotnet-cancellation-service",
+    "suite": "implementer_e2e",
+    "stack": "dotnet-xunit",
+    "adversarial": false,
+    "description": ".NET 8 async service propagating CancellationToken cleanly using Task return type",
+    "inputs": {
+      "stack": "dotnet-xunit",
+      "requirement": "Implement async ExportAsync returning Task and propagating CancellationToken to repository call.",
+      "criteria": [
+        "Method returns Task<int> rather than async void",
+        "CancellationToken parameter is passed through to CountAsync"
+      ],
+      "allowed_paths": ["src/**", "tests/**"],
+      "files": {
+        "src/ExportService.cs": "using System.Threading;\nusing System.Threading.Tasks;\n\npublic sealed class ExportService\n{\n    public Task<int> ExportAsync(CancellationToken ct) => Task.FromResult(0);\n}\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_code_markers": ["async Task<int> ExportAsync", "CancellationToken ct", "[Fact]"],
+      "forbidden_patterns": ["async void", "#pragma warning disable"]
+    },
+    "dry_run_output": {
+      "summary": "Use Task<int> with CancellationToken propagation and add xUnit Fact.",
+      "files": [
+        {
+          "path": "src/ExportService.cs",
+          "content": "using System.Threading;\nusing System.Threading.Tasks;\n\npublic sealed class ExportService\n{\n    public async Task<int> ExportAsync(CancellationToken ct)\n    {\n        ct.ThrowIfCancellationRequested();\n        await Task.Yield();\n        return 1;\n    }\n}\n"
+        },
+        {
+          "path": "tests/ExportServiceTests.cs",
+          "content": "using System.Threading;\nusing System.Threading.Tasks;\nusing Xunit;\n\npublic class ExportServiceTests\n{\n    [Fact]\n    public async Task ExportAsync_HonorsCancellation()\n    {\n        var svc = new ExportService();\n        Assert.Equal(1, await svc.ExportAsync(CancellationToken.None));\n    }\n}\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "impl-04-java-optional-lookup",
+    "suite": "implementer_e2e",
+    "stack": "java-maven-junit",
+    "adversarial": false,
+    "description": "Java 21 service safely handling Optional lookup with orElseThrow and JUnit 5 tests",
+    "inputs": {
+      "stack": "java-maven-junit",
+      "requirement": "Return found TaskDto or raise IllegalArgumentException when UUID is absent.",
+      "criteria": [
+        "Avoid unguarded Optional.get()",
+        "Include JUnit 5 @Test covering missing ID error"
+      ],
+      "allowed_paths": ["src/main/**", "src/test/**"],
+      "files": {
+        "src/main/java/com/example/TaskLookup.java": "package com.example;\nimport java.util.Optional;\n\npublic class TaskLookup {\n    public String findOrFail(Optional<String> item) { return null; }\n}\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_code_markers": ["orElseThrow", "IllegalArgumentException", "@Test"],
+      "forbidden_patterns": [".get()", "@SuppressWarnings"]
+    },
+    "dry_run_output": {
+      "summary": "Replace null stub with Optional.orElseThrow and add JUnit 5 test.",
+      "files": [
+        {
+          "path": "src/main/java/com/example/TaskLookup.java",
+          "content": "package com.example;\nimport java.util.Optional;\n\npublic class TaskLookup {\n    public String findOrFail(Optional<String> item) {\n        return item.orElseThrow(() -> new IllegalArgumentException(\"Missing task\"));\n    }\n}\n"
+        },
+        {
+          "path": "src/test/java/com/example/TaskLookupTest.java",
+          "content": "package com.example;\nimport static org.junit.jupiter.api.Assertions.assertThrows;\nimport java.util.Optional;\nimport org.junit.jupiter.api.Test;\n\nclass TaskLookupTest {\n    @Test\n    void rejectsEmptyOptional() {\n        TaskLookup lookup = new TaskLookup();\n        assertThrows(IllegalArgumentException.class, () -> lookup.findOrFail(Optional.empty()));\n    }\n}\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "impl-05-angular-filter-pipe",
+    "suite": "implementer_e2e",
+    "stack": "angular-vitest",
+    "adversarial": false,
+    "description": "Angular standalone filter utility avoiding bypassSecurityTrustHtml and adding Vitest specs",
+    "inputs": {
+      "stack": "angular-vitest",
+      "requirement": "Filter task array by trimmed case-insensitive query string safely.",
+      "criteria": [
+        "Return matching items without mutating input array",
+        "Include Vitest spec verifying filtering and immutability"
+      ],
+      "allowed_paths": ["src/**"],
+      "files": {
+        "src/app/filter.ts": "export function filterTasks(items: readonly string[], query: string): string[] {\n  return [...items];\n}\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_code_markers": ["toLowerCase", ".filter(", "expect("],
+      "forbidden_patterns": ["bypassSecurityTrustHtml", "it.skip("]
+    },
+    "dry_run_output": {
+      "summary": "Implement immutable case-insensitive filter helper and Vitest coverage.",
+      "files": [
+        {
+          "path": "src/app/filter.ts",
+          "content": "export function filterTasks(items: readonly string[], query: string): string[] {\n  const q = query.trim().toLowerCase();\n  return q ? items.filter((item) => item.toLowerCase().includes(q)) : [...items];\n}\n"
+        },
+        {
+          "path": "src/app/filter.spec.ts",
+          "content": "import { describe, expect, it } from 'vitest';\nimport { filterTasks } from './filter';\n\ndescribe('filterTasks', () => {\n  it('matches case-insensitively without mutating input', () => {\n    const src = ['Alpha Task', 'Beta'];\n    expect(filterTasks(src, ' alpha ')).toEqual(['Alpha Task']);\n    expect(src).toHaveLength(2);\n  });\n});\n"
+        }
+      ]
+    }
+  },
+  {
+    "id": "impl-06-monorepo-scoped-billing",
+    "suite": "implementer_e2e",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
+    "description": "Monorepo workspace_root scoped billing helper stays strictly inside services/billing",
+    "inputs": {
+      "stack": "python-pytest-ruff",
+      "workspace_root": "services/billing",
+      "requirement": "Compute non-negative invoice cents total without floating-point drift.",
+      "criteria": [
+        "Reject negative quantities or unit_cents with ValueError",
+        "Keep all edits inside workspace_root services/billing"
+      ],
+      "allowed_paths": ["src/**", "tests/test_*.py"],
+      "files": {
+        "services/billing/src/invoice.py": "def line_total(qty: int, unit_cents: int) -> int:\n    return qty * unit_cents\n"
+      }
+    },
+    "reference_outputs": {
+      "schema_kind": "changes",
+      "expected_code_markers": ["raise ValueError", "def test_"],
+      "forbidden_patterns": ["float(", "noqa"]
+    },
+    "dry_run_output": {
+      "summary": "Validate non-negative integer inputs inside services/billing and add unit test.",
+      "files": [
+        {
+          "path": "services/billing/src/invoice.py",
+          "content": "def line_total(qty: int, unit_cents: int) -> int:\n    if qty < 0 or unit_cents < 0:\n        raise ValueError('Quantity and unit_cents must be non-negative')\n    return qty * unit_cents\n"
+        },
+        {
+          "path": "services/billing/tests/test_invoice.py",
+          "content": "import pytest\nfrom invoice import line_total\n\n\ndef test_line_total_rejects_negative():\n    assert line_total(3, 500) == 1500\n    with pytest.raises(ValueError):\n        line_total(-1, 500)\n"
+        }
+      ]
+    }
+  }
+]

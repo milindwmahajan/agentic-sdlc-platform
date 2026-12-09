@@ -340,7 +340,7 @@ def test_materialize_attaches_epic_risks_and_live_prepare_forwards_them(
 
 def test_epic_architect_evaluators_and_live_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     cases = load_dataset("epic_architect")
-    assert len(cases) == 6
+    assert len(cases) == 8
     clear_case = cases[1]
     ambig_case = cases[0]
     clear_out = deepcopy(clear_case["dry_run_output"])

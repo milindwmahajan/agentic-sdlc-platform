@@ -1,6 +1,6 @@
 # AI Evaluation Strategy & Roadmap
 
-**Status**: Planned — saved for future implementation. Builds directly on the offline eval harness and LangSmith observability documented in [docs/langsmith-observability-and-evals.md](langsmith-observability-and-evals.md).
+**Status**: Implemented (Phases E1–E4) — builds directly on the offline eval harness and LangSmith observability documented in [docs/langsmith-observability-and-evals.md](langsmith-observability-and-evals.md). Verified via `uv run python scripts/run_evals.py --suite all --mode dry-run` (66 cases across 7 suites) and full unit/integration test suite.
 
 ---
 

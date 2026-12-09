@@ -44,17 +44,46 @@ Each live run correlates across Temporal activities using deterministic `uuid5` 
    - `pr_published`
    - `pr_merged` (updated asynchronously by the PR lifecycle observer)
 
-## Versioned Prompt Registry & Seeded-Defect Evals
+## Versioned Prompt Registry & Multi-Stack Eval Platform
 
 Role instructions are managed in `services/platform/src/sdlc_platform/live/prompts.py` with SHA-256 digests.
 
-### Zero-Cost Dry-Run Verification (CI-safe)
+### Zero-Cost Dry-Run Gate (CI-safe)
 
 ```sh
 uv run python scripts/run_evals.py --suite all --mode dry-run
 ```
 
-### Live Cross-Model Benchmark Experiment
+### Live Local Multi-Model & Consistency Benchmark (`--mode live-local`)
+
+Runs directly against `Model().complete(...)` without requiring `LANGSMITH_API_KEY`, computes multi-trial `pass@1` / `pass^k` consistency and Cost/Quality/Latency Pareto tables, and enforces regression gates against a saved baseline JSON:
+
+```sh
+uv run python scripts/run_evals.py \
+  --suite all \
+  --mode live-local \
+  --models openai:gpt-4.1-mini,anthropic:claude-sonnet-4-6,gemini:gemini-2.5-pro \
+  --trials 3 \
+  --execute-sandbox \
+  --baseline evals/reports/baseline.json \
+  --json-out evals/reports/latest.json \
+  --report evals/reports/latest.md
+```
+
+Local OpenAI-compatible endpoints (Ollama, vLLM, LiteLLM) are also supported:
+
+```sh
+uv run python scripts/run_evals.py \
+  --suite code_review \
+  --mode live-local \
+  --provider openai_compatible \
+  --model qwen2.5-coder:32b \
+  --endpoint-id local-ollama \
+  --base-url http://127.0.0.1:11434/v1 \
+  --no-auth
+```
+
+### LangSmith Cloud Experiment & Prompt Hub Sync (`--mode live`)
 
 ```sh
 uv run python scripts/run_evals.py \
@@ -62,16 +91,29 @@ uv run python scripts/run_evals.py \
   --mode live \
   --provider openai \
   --model gpt-4.1 \
-  --report evals/reports/latest.md
+  --report evals/reports/latest.md \
+  --push-prompts
 ```
 
-### Sync Versioned Prompts to LangSmith Prompt Hub
+### Included Benchmark Suites (66 Curated Multi-Stack & Adversarial Cases)
+- **`security_review` (16 cases)**: SQLi (Python/EF Core/JDBC), path traversal, shell injection, secret exposure, unsafe `eval()` / Java deserialization, Angular XSS, monorepo workspace escapes, clean true negatives, and adversarial prompt-injection comments.
+- **`code_review` (14 cases)**: Concurrency races, contract regressions, tautological tests, `.NET` `async void` & captive DI lifetimes, Java shared mutable static state & unguarded `Optional.get()`, Angular RxJS leaks & missing standalone imports, cross-workspace edits, and adversarial comments.
+- **`planner_quality` (12 cases)**: Ambiguous destructive policies vs. clear specs across Python, Node/TS, `.NET 8`, Java 21, Angular, monorepo boundaries, and prompt-injection bypass attempts.
+- **`epic_architect` (8 cases)**: Multi-wave DAG decomposition, repository file grounding, pre-mortem risks, enterprise `.NET + Angular` monorepo planning, and adversarial constraint-drop resistance.
+- **`implementer_e2e` (6 cases)**: End-to-end code generation validated against path/suppression policies and offline `--network none` Docker sandboxes across Python, Node/TS, `.NET 8`, Java 21, Angular, and scoped monorepos.
+- **`test_author_mutation` (5 cases)**: Mutation-catch verification requiring generated tests to fail on `(buggy_files)` and pass on `(fixed_files)` across all 5 runtime stacks.
+- **`repair_loop` (5 cases)**: 1-cycle stderr diagnosis and fix verification across Ruff, `tsc`, `dotnet build`, Java/JUnit, and Angular standalone errors.
+
+### Closed-Loop Failure Harvester (`scripts/harvest_eval_case.py`)
+
+Exports failing production runs (`human_plan_approved=0`, `repair_cycles_used >= 2`, review failures, or published unmerged PRs) through `sdlc_platform.live.tracing.scrub` into pending human-review draft fixtures:
 
 ```sh
-uv run python scripts/run_evals.py --suite security_review --mode dry-run --push-prompts
+uv run python scripts/harvest_eval_case.py --from-json traces.json --out-dir evals/harvested
+uv run python scripts/harvest_eval_case.py --project agentic-sdlc-platform --limit 50 --out-dir evals/harvested
 ```
 
-### Included Benchmark Suites (20 Curated Cases)
-- **`security_review` (8 cases)**: 5 seeded vulnerabilities (SQL injection, path traversal, `subprocess(shell=True)`, credential leakage in logs, `eval()`) + 3 clean/loopback-safe negatives.
-- **`code_review` (6 cases)**: 4 seeded regressions (off-by-one concurrency cap, forbidding optional `Location` header, tautological test assertion, `/health` contract break) + 2 clean Python & Node/TS implementations.
-- **`planner_quality` (6 cases)**: 3 genuinely ambiguous/contradictory specs (must raise blocking `questions` with `impact` and `why_no_safe_default`) + 3 clear specs (must return `questions == []`, exact `AC-1..AC-N` mappings, and recorded `decisions`).
+### Prompt & Model Promotion Policy
+1. PR CI passes `uv run python scripts/run_evals.py --suite all --mode dry-run` and `uv run pytest`.
+2. Candidate prompt/model passes `--mode live-local --trials 3 --baseline evals/reports/baseline.json` with zero threshold, adversarial bypass, or baseline regressions.
+3. Post-deploy LangSmith online signals (`first_pass_verified`, `pr_merged`, `repair_cycles_used`) hold steady across subsequent live runs.
