@@ -196,3 +196,33 @@ test('stopped pre-PR live run supports confirmed retry attempt and links existin
  await expect(page.getByRole('heading',{name:'Workflow runs',exact:true})).toBeVisible();
  await expect(page.getByText('Ticket live-retry-target')).toBeVisible();
 });
+test('expand all columns, compact cards, completed-column cap, and wide layout work cleanly',async({page})=>{
+ const state={runs:Array.from({length:9},(_,i)=>run(`exp-${i}`,'pr_merged',{pr:{number:i+1,url:`https://github.com/o/r/pull/${i+1}`}})),items:[]};
+ await open(page,state);
+ const doneCol=page.getByRole('region',{name:'Done · Merged',exact:true});
+ await expect(doneCol.locator('.board-card')).toHaveCount(6);
+ await doneCol.getByRole('button',{name:'Show all 9 (+3 older)'}).click();
+ await expect(doneCol.locator('.board-card')).toHaveCount(9);
+ await doneCol.getByRole('button',{name:'Show latest 6'}).click();
+ await expect(doneCol.locator('.board-card')).toHaveCount(6);
+ await expect(page.locator('.delivery-board')).not.toHaveClass(/board-expanded/);
+ await page.getByLabel('Compact cards').check();
+ await expect(page.locator('.delivery-board')).toHaveClass(/board-compact/);
+ await page.getByLabel('Expand all columns (full board view)').check();
+ await expect(page.locator('.delivery-board')).toHaveClass(/board-expanded/);
+ const maxH=await page.locator('.board-column').first().evaluate(el=>getComputedStyle(el).overflow);
+ expect(maxH).toBe('visible');
+ await page.reload();
+ await expect(page.locator('.delivery-board')).toHaveClass(/board-expanded/);
+ await expect(page.locator('.delivery-board')).toHaveClass(/board-compact/);
+ if(page.viewportSize()!.width>860){
+  await page.setViewportSize({width:1920,height:1080});
+  for(const tab of ['Backlog','Ticket intake','Repositories','Delivery Board']){
+   await page.getByRole('button',{name:tab,exact:true}).click();
+   const layout=await page.evaluate(()=>{const aside=document.querySelector('aside')!.getBoundingClientRect();const main=document.querySelector('main')!.getBoundingClientRect();return {gap:Math.round(main.left-aside.right),width:Math.round(main.width),overflow:document.documentElement.scrollWidth>innerWidth};});
+   expect(layout.gap).toBe(0);
+   expect(layout.width).toBeGreaterThan(1500);
+   expect(layout.overflow).toBe(false);
+  }
+ }
+});

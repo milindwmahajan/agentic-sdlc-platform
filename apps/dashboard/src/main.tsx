@@ -253,6 +253,7 @@ function App() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [runModeFilter, setRunModeFilter] = useState<"all" | "live" | "simulation">("all");
+  const [runLimit, setRunLimit] = useState(25);
   const [runs, setRuns] = useState<Run[]>([]),
     [selected, setSelected] = useState<string | null>(null),
     [run, setRun] = useState<Run | null>(null);
@@ -403,6 +404,7 @@ function App() {
     (runModeFilter === "all" || (runModeFilter === "live" ? r.mode === "live" : r.mode !== "live")) &&
     (filter === "all" || (filter === "active" ? !closed(r) : filter === "attention" ? needsHuman(r) : closed(r))),
   );
+  useEffect(() => { setRunLimit(25); }, [search, filter, runModeFilter]);
   const journeyComplete = !!run && ["reviewed", "merged", "pr_merged"].includes(run.state);
   const stages = ["Requirement", "Plan approval", "Implement", "Verification", "Review & merge"];
   const stage = !run ? 0 : run.state === "planning" ? 0 : ["awaiting_plan_approval", "discussing_plan"].includes(run.state) ? 1 : ["implementing", "repairing"].includes(run.state) ? 2 : ["ready_for_review", "reviewed", "pr_opened", "pr_open_clean", "pr_behind_base", "pr_conflicted", "pr_merged", "pr_closed_unmerged", "pr_status_pending", "awaiting_checks", "merging", "merged", "merge_unconfirmed"].includes(run.state) ? 4 : 3;
@@ -541,7 +543,7 @@ function App() {
         )}
         {workspace === "analytics" && <Analytics onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}}/>}
         {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
-        {workspace === "repositories" && <><Repositories mode="workspace" initialSlug={manageRepoSlug} /><MergeSettings request={api}/></>}
+        {workspace === "repositories" && <div className="repo-governance-layout"><Repositories mode="workspace" initialSlug={manageRepoSlug} /><MergeSettings request={api}/></div>}
         {showModels && <section className="panel model-profile" aria-label="Model configuration">
           <div className="section-title"><h2>Default model profile</h2><button disabled={busy||modelLoading} onClick={()=>void loadModels()}>Reload profile</button></div>
           <p>Choose the provider and model for each agent. These defaults apply to future runs; every run keeps its own approved selection.</p>
@@ -705,7 +707,8 @@ function App() {
                 </div>
               </div>
             ) : (
-              filteredRuns.length === 0 ? <div className="empty"><h3>No matching runs</h3><p>Try another search or filter.</p><button onClick={() => { setSearch(""); setFilter("all"); }}>Clear filters</button></div> : filteredRuns.map((r) => (
+              filteredRuns.length === 0 ? <div className="empty"><h3>No matching runs</h3><p>Try another search or filter.</p><button onClick={() => { setSearch(""); setFilter("all"); }}>Clear filters</button></div> : <>
+                {filteredRuns.slice(0, runLimit).map((r) => (
                 <button
                   className={
                     "run-item " + (selected === r.id ? "selected" : "")
@@ -729,7 +732,9 @@ function App() {
                   </div>
                   <span className="chevron">›</span>
                 </button>
-              ))
+              ))}
+              {filteredRuns.length > runLimit && <button type="button" className="board-col-more" onClick={() => setRunLimit((n) => n + 25)}>Show more runs ({filteredRuns.length - runLimit} remaining)</button>}
+              </>
             )}
           </section>
           <section className="detail">
