@@ -43,8 +43,8 @@ test("live run uses its own endpoint and never claims CI or merge completion", a
   await page.getByRole("button", {name: "+ Live pilot run"}).click();
   await page.getByLabel("Plan approval for this run").selectOption("auto_when_clear");
   await page.getByRole("button", {name: "Create live run", exact:true}).click();
-  await expect(page.getByText("PR #2 created by SDLC Studio")).toBeVisible();
-  await expect(page.getByRole("link", {name: "Open PR, CI checks, and diff ↗"})).toHaveAttribute("href", run.pr.url);
+  await expect(page.getByRole("region", {name: "Pull request summary"})).toContainText("PR #2");
+  await expect(page.getByRole("link", {name: "Open PR on GitHub ↗"})).toHaveAttribute("href", run.pr.url);
   await expect(page.getByText("Local tests and agent reviews passed.", {exact:false})).toContainText("does not claim CI or merge has completed");
   await expect(page.getByRole("button", {name: "Acknowledge simulated review"})).toHaveCount(0);
   await expect(page.getByRole("link", {name: "View diagnostic details"})).toHaveAttribute("href", "/v1/runs/live-fixture/diagnostics");

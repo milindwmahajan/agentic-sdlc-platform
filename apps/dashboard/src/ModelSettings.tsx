@@ -59,8 +59,46 @@ export function roleFitnessHint(role:string, option?:ModelOption): string {
   }
   return '';
 }
+export function balancedPreset(catalog: ModelCatalog): Record<string, string> {
+  const avail = catalog.options.filter((o) => o.available);
+  const pick = (patterns: RegExp[]) => {
+    for (const pat of patterns) {
+      const hit = avail.find((o) => pat.test(o.model));
+      if (hit) return hit.id;
+    }
+    return avail[0]?.id ?? '';
+  };
+  const plannerId = pick([/flash/i, /mini/i, /4\.1/i]);
+  const frontierId = pick([/claude-sonnet/i, /gpt-5\.4/i, /gemini-2\.5-pro/i, /claude-opus/i]);
+  return Object.fromEntries(
+    catalog.roles.map((r) => [r, (r === 'planner' ? plannerId : frontierId) || catalog.defaults[r] || '']),
+  );
+}
+export function qualityPreset(catalog: ModelCatalog): Record<string, string> {
+  const avail = catalog.options.filter((o) => o.available);
+  const rank = [/claude-opus/i, /gpt-5\.4/i, /claude-sonnet/i, /gemini-2\.5-pro/i];
+  let best = '';
+  for (const pat of rank) {
+    const hit = avail.find((o) => pat.test(o.model));
+    if (hit) { best = hit.id; break; }
+  }
+  return Object.fromEntries(catalog.roles.map((r) => [r, best || catalog.defaults[r] || '']));
+}
 export function ModelSettings({catalog,selection,onChange,disabled=false}:{catalog:ModelCatalog;selection:Record<string,string>;onChange:(value:Record<string,string>)=>void;disabled?:boolean}) {
-  return <div className="model-settings">{catalog.roles.map(role=>{
+  const providersList: ProviderSummary[] = catalog.providers ?? [
+    { id: 'openai', label: providerNames.openai, configured: catalog.options.some((o) => o.provider === 'openai' && o.available) },
+    { id: 'anthropic', label: providerNames.anthropic, configured: catalog.options.some((o) => o.provider === 'anthropic' && o.available) },
+    { id: 'gemini', label: providerNames.gemini, configured: catalog.options.some((o) => o.provider === 'gemini' && o.available) },
+  ];
+  return <div className="model-settings">
+    <div className="provider-status-strip" aria-label="Provider connection status">
+      {providersList.map((p) => (
+        <span key={p.endpoint_id || p.id} className={`badge ${p.configured ? 'priority-low' : ''}`}>
+          {p.label}: {p.configured ? 'Configured' : 'No key'}
+        </span>
+      ))}
+    </div>
+    {catalog.roles.map(role=>{
     const current=catalog.options.find(o=>o.id===selection[role]);
     const provider=current?.provider ?? '';
     const providers=[...new Set(catalog.options.map(o=>o.provider))];

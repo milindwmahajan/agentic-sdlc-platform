@@ -54,6 +54,8 @@ def test_cleanup_attempted_when_copy_fails(monkeypatch):
 
 
 def test_health_ok_has_vector_schema_and_no_credentials(monkeypatch):
+    from sdlc_platform.repositories.context import scope
+
     monkeypatch.setattr(
         operations, "database", lambda: {"status": "ok", "pgvector": "0.8.0", "schema_version": 10}
     )
@@ -61,12 +63,15 @@ def test_health_ok_has_vector_schema_and_no_credentials(monkeypatch):
         operations, "runner_health", lambda: {"ready": True, "sandbox": "ok", "token": "do-not-return"}
     )
     monkeypatch.setattr(operations, "watcher", lambda: {"healthy": True, "private": "do-not-return"})
-    value = asyncio.run(
-        operations.health(
-            SimpleNamespace(service_client=SimpleNamespace(check_health=AsyncMock(return_value=True)))
+    with scope({"repository": "org/auto", "plan_approval_mode": "auto_when_clear"}):
+        value = asyncio.run(
+            operations.health(
+                SimpleNamespace(service_client=SimpleNamespace(check_health=AsyncMock(return_value=True)))
+            )
         )
-    )
     assert value["sandbox"]["status"] == "ok"
+    assert "Auto-approve clear plans" in value["policy"]["plan_approval"]
+    assert "checked_at" in value
     assert "do-not-return" not in str(value)
 
 

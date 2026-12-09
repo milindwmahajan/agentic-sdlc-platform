@@ -12,7 +12,7 @@ test('automatic policy needs explicit acknowledgement and reports unmet prerequi
   if(path==='/v1/merge-policy/check')return route.fulfill({json:{ready:false,reason:'Check-read permissions missing'}});
   return route.fulfill({json:path.endsWith('/health')?{status:'ok'}:path.endsWith('/status')?{ready:true}:[]});
  });
- await page.goto('/');await page.getByRole('button',{name:'Merge configuration',exact:true}).click();
+ await page.goto('/');await page.getByRole('button',{name:'Repositories',exact:true}).click();
  const panel=page.getByRole('region',{name:'Merge configuration'});
  await panel.getByLabel('Default merge behavior',{exact:true}).selectOption('automatic');
  await expect(panel.getByRole('button',{name:'Save merge policy'})).toBeDisabled();

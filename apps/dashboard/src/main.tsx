@@ -22,7 +22,7 @@ import {Backlog} from "./Backlog";
 import { MergeSettings } from "./MergeSettings";
 import { PlanReview } from "./PlanReview";
 import {ModelProviders} from "./ModelProviders";
-import {ModelSettings, validSelection, type ModelCatalog} from "./ModelSettings";
+import {ModelSettings, balancedPreset, qualityPreset, validSelection, type ModelCatalog} from "./ModelSettings";
 
 type Evidence = {
   kind: string;
@@ -134,16 +134,17 @@ async function api(path: string, body?: unknown, key?: string) {
 }
 function App() {
   const [createMode, setCreateMode] = useState("simulation");
-  type Workspace = "epics" | "analytics" | "board" | "runs" | "backlog" | "tickets" | "repositories" | "models" | "merge" | "health";
-  const WORKSPACES: readonly Workspace[] = ["epics", "analytics", "board", "runs", "backlog", "tickets", "repositories", "models", "merge", "health"];
+  type Workspace = "epics" | "analytics" | "board" | "runs" | "backlog" | "tickets" | "repositories" | "models" | "health";
+  const WORKSPACES: readonly Workspace[] = ["epics", "analytics", "board", "runs", "backlog", "tickets", "repositories", "models", "health"];
   const workspaceFromHash = (): Workspace => {
-    const hash = window.location.hash.slice(1) as Workspace;
-    return WORKSPACES.includes(hash) ? hash : "runs";
+    const raw = window.location.hash.slice(1);
+    const normalized = raw === "merge" ? "repositories" : raw;
+    return WORKSPACES.includes(normalized as Workspace) ? (normalized as Workspace) : "runs";
   };
   const [boardTicket,setBoardTicket]=useState<string|null>(null);
   const [focusEpicId,setFocusEpicId]=useState<string|null>(null);
   const [workspace, setWorkspace] = useState<Workspace>(workspaceFromHash);
-  const showModels = workspace === "models", showMerge = workspace === "merge";
+  const showModels = workspace === "models";
   const showTickets = workspace === "tickets", showBacklog = workspace === "backlog", showOperations = workspace === "health";
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try { return localStorage.getItem("sdlc-theme") === "dark" ? "dark" : "light"; } catch { return "light"; }
@@ -178,9 +179,10 @@ function App() {
   }, [theme]);
   useEffect(() => {
     const onHash = () => {
-      const hash = window.location.hash.slice(1) as Workspace;
-      if (!hash) setWorkspace("runs");
-      else if (WORKSPACES.includes(hash)) setWorkspace(hash);
+      const raw = window.location.hash.slice(1);
+      if (!raw) setWorkspace("runs");
+      else if (raw === "merge") setWorkspace("repositories");
+      else if (WORKSPACES.includes(raw as Workspace)) setWorkspace(raw as Workspace);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
@@ -200,17 +202,16 @@ function App() {
     setFocusEpicId(id ?? null);
     navigate("epics");
   }
-  const workspaceTitle = {epics:"Epics & Queue",analytics:"Analytics",board:"Delivery Board", runs:"Workflow runs", backlog:"Product backlog", tickets:"Ticket intake", repositories:"Repositories", models:"Model configuration", merge:"Merge configuration", health:"System health"}[workspace];
+  const workspaceTitle = {epics:"Epics & Queue",analytics:"Analytics",board:"Delivery Board", runs:"Workflow runs", backlog:"Product backlog", tickets:"Ticket intake", repositories:"Repositories", models:"Model configuration", health:"System health"}[workspace];
   const workspaceSubtitle: Record<Workspace, string> = {
     epics: "Turn a product goal into dependency-ordered stories, review risks, and queue work.",
     backlog: "Draft, clarify, and approve individual tickets before handing them off to SDLC.",
     tickets: "Browse open GitHub issues, check readiness, and configure automatic planning intake.",
     board: "Track every ticket and run from backlog to manual merge across live stages.",
     runs: "From requirement to reviewed change. Inspect plans, evidence, and PR status.",
-    analytics: "Measure throughput, wait times, verification pass rates, and reported token usage.",
-    repositories: "Onboard Python or Node/TypeScript repositories and verify offline test baselines.",
+    analytics: "Measure delivery throughput, cycle times, failure root causes, and token economics.",
+    repositories: "Onboard repositories, verify offline test baselines, and configure merge & approval policies.",
     models: "Assign approved providers and models for each agent role.",
-    merge: "Control whether PRs require manual merge or policy-gated automatic merge.",
     health: "Check API, PostgreSQL, Temporal, workers, sandbox, and disk status.",
   };
   const [mergeMode,setMergeMode]=useState("repository_default");
@@ -251,6 +252,7 @@ function App() {
   const [liveStatus, setLiveStatus] = useState({ ready: false, reason: "Checking live runner configuration…" });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
+  const [runModeFilter, setRunModeFilter] = useState<"all" | "live" | "simulation">("all");
   const [runs, setRuns] = useState<Run[]>([]),
     [selected, setSelected] = useState<string | null>(null),
     [run, setRun] = useState<Run | null>(null);
@@ -398,7 +400,8 @@ function App() {
   }, [awaitingHumanCount]);
   const filteredRuns = runs.filter((r) =>
     (r.title + " " + r.requirement).toLowerCase().includes(search.toLowerCase()) &&
-    (filter === "all" || (filter === "attention" ? needsHuman(r) : closed(r))),
+    (runModeFilter === "all" || (runModeFilter === "live" ? r.mode === "live" : r.mode !== "live")) &&
+    (filter === "all" || (filter === "active" ? !closed(r) : filter === "attention" ? needsHuman(r) : closed(r))),
   );
   const journeyComplete = !!run && ["reviewed", "merged", "pr_merged"].includes(run.state);
   const stages = ["Requirement", "Plan approval", "Implement", "Verification", "Review & merge"];
@@ -449,7 +452,7 @@ function App() {
         <div className="workspace">
           <span className="avatar"><Icon name="workspace" /></span>
           <div>
-            Local workspace<small>Owner-operated POC</small>
+            Local workspace<small>Single-owner control plane</small>
           </div>
         </div>
         <nav className="workspace-nav" aria-label="Main navigation">
@@ -459,12 +462,11 @@ function App() {
           <button className={"nav " + (showTickets ? "active" : "")} aria-current={showTickets ? "page" : undefined} onClick={()=>navigate("tickets")}><Icon name="ticket" />Ticket intake</button>
           <span className="nav-group">EXECUTE &amp; OBSERVE</span>
           <button className={"nav " + (workspace === "board" ? "active" : "")} aria-current={workspace === "board" ? "page" : undefined} onClick={()=>navigate("board")}><Icon name="board" />Delivery Board</button>
-          <button className={"nav " + (workspace === "runs" ? "active" : "")} aria-current={workspace === "runs" ? "page" : undefined} onClick={()=>navigate("runs")}><Icon name="workflow" />Workflow runs {awaitingHumanCount > 0 && <span className="nav-attention" title={`${awaitingHumanCount} awaiting human decision`}>{awaitingHumanCount}</span>}<span>{runs.length}</span></button>
+          <button className={"nav " + (workspace === "runs" ? "active" : "")} aria-current={workspace === "runs" ? "page" : undefined} onClick={()=>navigate("runs")}><Icon name="workflow" />Workflow runs {awaitingHumanCount > 0 && <span className="nav-attention" title={`${awaitingHumanCount} awaiting human decision`}>{awaitingHumanCount}</span>}<span>{active > 0 ? active : runs.length}</span></button>
           <button className={"nav " + (workspace === "analytics" ? "active" : "")} aria-current={workspace === "analytics" ? "page" : undefined} onClick={()=>navigate("analytics")}><Icon name="analytics" />Analytics</button>
           <span className="nav-group">PLATFORM &amp; GOVERNANCE</span>
           <button className={"nav " + (workspace === "repositories" ? "active" : "")} aria-current={workspace === "repositories" ? "page" : undefined} onClick={()=>{setManageRepoSlug(undefined);navigate("repositories");}}><Icon name="repository" />Repositories</button>
           <button className={"nav " + (showModels ? "active" : "")} aria-current={showModels ? "page" : undefined} onClick={()=>{navigate("models");void loadModels();}}><Icon name="models" />Model configuration</button>
-          <button className={"nav " + (showMerge ? "active" : "")} aria-current={showMerge ? "page" : undefined} onClick={()=>navigate("merge")}><Icon name="merge" />Merge configuration</button>
           <button className={"nav " + (showOperations ? "active" : "")} aria-current={showOperations ? "page" : undefined} onClick={()=>navigate("health")}><Icon name="health" />System health <span className={"dot " + connectionColor} /></button>
         </nav>
         <div className="aside-bottom">
@@ -506,7 +508,7 @@ function App() {
             <h1>{workspaceTitle}</h1>
             <p>{workspaceSubtitle[workspace]}</p>
           </div>
-          <div className="actions">{workspace !== "runs" && <button onClick={()=>navigate("runs")}>Back to Runs</button>}{<><button onClick={openLiveForm}>+ Live pilot run</button><button className={workspace === "runs" ? "primary" : undefined} onClick={() => { if (showForm && createMode === "simulation") { setShowForm(false); } else { openSimulationForm(); } }}>
+          <div className="actions">{workspace !== "runs" && <button onClick={()=>navigate("runs")}>Back to Runs</button>}{["runs","board","backlog","tickets","epics"].includes(workspace) && <><button className={workspace === "runs" && liveStatus.ready ? "primary" : undefined} onClick={openLiveForm}>+ Live pilot run</button><button className={workspace === "runs" && !liveStatus.ready ? "primary" : undefined} onClick={() => { if (showForm && createMode === "simulation") { setShowForm(false); } else { openSimulationForm(); } }}>
             {showForm && createMode === "simulation" ? "Close form" : "+ New simulation"}
           </button></>}</div>
         </header>
@@ -537,17 +539,23 @@ function App() {
             <button onClick={() => setError("")}>Dismiss</button>
           </div>
         )}
-        {workspace === "analytics" && <Analytics/>}
+        {workspace === "analytics" && <Analytics onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}}/>}
         {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
-        {workspace === "repositories" && <Repositories mode="workspace" initialSlug={manageRepoSlug} />}
-        {showMerge && <MergeSettings request={api}/> }
+        {workspace === "repositories" && <><Repositories mode="workspace" initialSlug={manageRepoSlug} /><MergeSettings request={api}/></>}
         {showModels && <section className="panel model-profile" aria-label="Model configuration">
           <div className="section-title"><h2>Default model profile</h2><button disabled={busy||modelLoading} onClick={()=>void loadModels()}>Reload profile</button></div>
           <p>Choose the provider and model for each agent. These defaults apply to future runs; every run keeps its own approved selection.</p>
           <p>Only operator-approved choices are listed. API keys stay in local secret storage. Missing provider keys disable their choices. No automatic provider fallback.</p>
-          {modelLoading ? <p role="status">Loading model choices…</p> : catalog && <ModelSettings catalog={catalog} selection={profileSelection} onChange={setProfileSelection} disabled={busy} />}
+          {modelLoading ? <p role="status">Loading model choices…</p> : catalog && <>
+            <div className="actions">
+              <button type="button" disabled={busy} onClick={()=>setProfileSelection(balancedPreset(catalog))}>Preset: Balanced (fast planner + frontier coder)</button>
+              <button type="button" disabled={busy} onClick={()=>setProfileSelection(qualityPreset(catalog))}>Preset: Maximum Quality</button>
+              <button type="button" disabled={busy} onClick={()=>setProfileSelection(catalog.defaults)}>Use operator defaults</button>
+            </div>
+            <ModelSettings catalog={catalog} selection={profileSelection} onChange={setProfileSelection} disabled={busy} />
+          </>}
           {modelMessage && <p className="notice status-banner" role="status">{modelMessage}</p>}
-          <div className="actions"><button className="primary" disabled={busy||modelLoading||!validSelection(catalog,profileSelection)} onClick={()=>void saveModels()}>Save default profile</button><button disabled={busy||!catalog} onClick={()=>catalog&&setProfileSelection(catalog.defaults)}>Use operator defaults</button></div>
+          <div className="actions"><button className="primary" disabled={busy||modelLoading||!validSelection(catalog,profileSelection)} onClick={()=>void saveModels()}>Save default profile</button></div>
           <p className="helper">The catalog defines supported request settings. Provider access and inference compatibility are checked by the runner; selection alone is not a successful provider test.</p>
           {catalog && <ModelProviders catalog={catalog} disabled={busy} onRefresh={() => loadModels()} onMessage={setModelMessage} />}
         </section>}
@@ -559,7 +567,7 @@ function App() {
           <form className="panel form" onSubmit={create}>
             <div className="section-title">
               <h2>{createMode === "live" ? "Start a live pilot requirement" : "Start a simulated requirement"}</h2>
-              <span>{createMode === "live" ? `${selectedRepository()} · up to 7 execution + 3 optional discussion calls` : "No credentials needed"}</span>
+              <span>{createMode === "live" ? `${selectedRepository()} · up to 10 execution + 3 optional discussion calls` : "No credentials needed"}</span>
             </div>
             {createMode === "live" && <>{!liveStatus.ready && <p className="warning">{liveStatus.reason}</p>}<div className="actions"><button type="button" onClick={()=>navigate("tickets")}>Browse tickets and check readiness</button><button type="button" onClick={fillPilotExample}>Fill pilot example</button><button type="button" onClick={()=>{setTitle("");setRequirement("");setCriteria("");}}>Clear fields</button></div><p>Source and ticket content will be sent to the configured model provider(s). Review the generated plan before allowing implementation. GitHub checks and the approved merge policy are required before merging.</p><label>GitHub issue number (optional)<input type="number" min={1} value={issueNumber} onChange={e => setIssueNumber(e.target.value)} placeholder="Leave blank to use the requirement below" /></label><p>An issue uses its own structured requirement and acceptance criteria, saved model defaults, and manual merge. Use the ticket picker to preview readiness. Fields below apply to standalone requirements.</p></>}
             {createMode === "live" && <label>Plan approval for this run<Select aria-label="Plan approval for this run" value={planApprovalMode} onChange={e=>setPlanApprovalMode(e.target.value)} disabled={busy}>
@@ -653,7 +661,7 @@ function App() {
             <strong>{runs.length}</strong>
             <span className="metric-note">In this local workspace</span>
           </button>
-          <button type="button" className="metric-card" onClick={() => setFilter("all")}>
+          <button type="button" className={"metric-card" + (filter === "active" ? " active" : "")} aria-pressed={filter === "active"} onClick={() => setFilter("active")}>
             <small>OPEN WORK</small>
             <strong>{active}</strong>
             <span className="metric-note">In progress or awaiting a decision</span>
@@ -678,7 +686,10 @@ function App() {
             <div className="run-tools">
               <input type="search" aria-label="Search runs" placeholder="Search requirements…" value={search} onChange={(e) => setSearch(e.target.value)} />
               <div className="filters" aria-label="Filter runs">
-                {[["all", "All runs"], ["attention", "Needs attention"], ["closed", "Closed"]].map(([value, title]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{title}</button>)}
+                {[["all", "All runs"], ["active", "Open"], ["attention", "Needs attention"], ["closed", "Closed"]].map(([value, title]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{title}</button>)}
+              </div>
+              <div className="filters" aria-label="Filter run mode">
+                {([["all", "All modes"], ["live", "Live"], ["simulation", "Simulated"]] as const).map(([value, title]) => <button key={value} aria-pressed={runModeFilter === value} onClick={() => setRunModeFilter(value)}>{title}</button>)}
               </div>
             </div>
             {runs.length === 0 ? (
@@ -758,9 +769,15 @@ function App() {
                   <h2 className="run-title">{run.title}</h2>
                   <p>{run.requirement}</p>
                   {isLive && <p className="run-provenance">Repository: {run.repository}<br />Base: {run.base || "Reading repository…"}</p>}
-                  {run.pr && <PRSummary run={run} />}
-                  {run.pr && <PRLifecycle key={run.id} run={run} onSelect={(id)=>{setSelected(id);setRun(null);}}/>}
-                  {run.pr && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(run.pr.url) && <div className={"approval " + (["merged","pr_merged"].includes(run.state) ? "pr-success" : "")}><strong><code>PR #{run.pr.number}</code> created by SDLC Studio</strong><p>{["merged","pr_merged"].includes(run.state) ? "GitHub merge confirmed. Repository deployment status is not verified here." : run.state==="merge_unconfirmed" ? "Merge outcome is unconfirmed. Check GitHub before taking further action; do not blindly retry." : ["awaiting_checks","merging"].includes(run.state) ? "Automatic merge is authorized for this run. The controller checks GitHub CI, current policy, exact commit and branch rules before merging." : "Local tests and agent reviews passed. Check GitHub CI and complete human review before merging; this dashboard does not claim CI or merge has completed."}</p>{run.merge_result&&<p>Merge commit: <code>{run.merge_result.sha}</code></p>}{run.state==="awaiting_checks"&&<button disabled={busy||!online} onClick={()=>act("require_manual_merge")}>Require manual merge instead</button>}<a href={run.pr.url} target="_blank" rel="noopener noreferrer">Open PR, CI checks, and diff ↗</a></div>}
+                  {run.pr && <div className="pr-unified-stack">
+                    <PRSummary run={run} />
+                    <PRLifecycle key={run.id} run={run} onSelect={(id)=>{setSelected(id);setRun(null);}}/>
+                    <div className={"approval " + (["merged","pr_merged"].includes(run.state) ? "pr-success" : "")}>
+                      <p>{["merged","pr_merged"].includes(run.state) ? "GitHub merge confirmed. Repository deployment status is not verified here." : run.state==="merge_unconfirmed" ? "Merge outcome is unconfirmed. Check GitHub before taking further action; do not blindly retry." : ["awaiting_checks","merging"].includes(run.state) ? "Automatic merge is authorized for this run. The controller checks GitHub CI, current policy, exact commit and branch rules before merging." : "Local tests and agent reviews passed. Check GitHub CI and complete human review before merging; this dashboard does not claim CI or merge has completed."}</p>
+                      {run.merge_result&&<p>Merge commit: <code>{run.merge_result.sha}</code></p>}
+                      {run.state==="awaiting_checks"&&<button disabled={busy||!online} onClick={()=>act("require_manual_merge")}>Require manual merge instead</button>}
+                    </div>
+                  </div>}
                   <ul className="criteria">
                     {run.criteria.map((c, i) => (
                       <li key={i}>
@@ -785,6 +802,7 @@ function App() {
                     <span>
                       Repairs <b>{run.cycle}</b>
                     </span>
+                    {isLive && !!run.model_usage?.length && <span>Reported tokens <b>{run.model_usage.reduce((sum, u) => sum + (typeof u.usage?.total_tokens === "number" ? u.usage.total_tokens : 0), 0).toLocaleString()}</b></span>}
                   </div>
                   {isLive && run.discussion_enabled && <p className="helper">Discussion calls: {run.discussion_spent ?? 0}/{run.discussion_budget}. Completed or reserved calls: {run.spent + run.reserved + (run.discussion_spent ?? 0)}.</p>}
                   {isLive && terminal && run.reserved > 0 && <p className="warning">{run.reserved} call outcome(s) remain unconfirmed. The run has stopped; this does not mean a call is still running. Provider usage may have been incurred. Check diagnostic details before starting another paid run.</p>}
@@ -985,7 +1003,7 @@ function App() {
         onClose={() => setPaletteOpen(false)}
         workspaces={WORKSPACES.map((id) => ({
           id,
-          title: {epics:"Epics & Queue",analytics:"Analytics",board:"Delivery Board",runs:"Workflow runs",backlog:"Product backlog",tickets:"Ticket intake",repositories:"Repositories",models:"Model configuration",merge:"Merge configuration",health:"System health"}[id],
+          title: {epics:"Epics & Queue",analytics:"Analytics",board:"Delivery Board",runs:"Workflow runs",backlog:"Product backlog",tickets:"Ticket intake",repositories:"Repositories",models:"Model configuration",health:"System health"}[id],
           subtitle: workspaceSubtitle[id],
         }))}
         runs={runs}

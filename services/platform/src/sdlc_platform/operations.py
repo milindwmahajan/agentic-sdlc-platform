@@ -3,8 +3,10 @@
 import asyncio
 import os
 import shutil
+from datetime import UTC, datetime
 
 from .live.policy import GateError
+from .repositories.context import current
 from .storage import connection, runner_health
 from .tickets.store import watcher
 
@@ -53,9 +55,16 @@ def database():
 
 
 async def health(temporal):
+    active_repo = current.get() or {}
+    plan_mode = (
+        "Auto-approve clear plans (0 questions)"
+        if active_repo.get("plan_approval_mode") == "auto_when_clear"
+        else "Human Required"
+    )
     result = {
         "api": {"status": "ok"},
-        "policy": {"plan_approval": "Human Required", "merge": "Manual"},
+        "policy": {"plan_approval": plan_mode, "merge": "Manual"},
+        "checked_at": datetime.now(UTC).isoformat(),
         "disk_scope": "Docker runtime filesystem; physical host capacity is checked by scripts/doctor.py",
     }
     raw_tracing = None

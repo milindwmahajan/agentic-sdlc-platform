@@ -21,6 +21,7 @@ test('save role defaults then override one run without exposing secrets',async({
   await settings.getByRole('button',{name:'Save default profile'}).click();
   await expect(settings.getByRole('status')).toContainText('Default profile saved');
   expect(selection.security_review).toBe('second');
+  await page.getByRole('button',{name:'Back to Runs'}).click();
   await page.getByRole('button',{name:'+ Live pilot run'}).click();
   const form=page.locator('form.form');
   await expect(form.getByLabel('Model for Security review',{exact:true})).toHaveValue('second');
