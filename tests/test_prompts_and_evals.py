@@ -45,7 +45,7 @@ def test_datasets_load_and_unknown_suite_rejected():
         for case in cases:
             assert case["suite"] == suite
             assert "inputs" in case and "reference_outputs" in case and "dry_run_output" in case
-    assert counts == {"security_review": 8, "code_review": 6, "planner_quality": 6}
+    assert counts == {"security_review": 8, "code_review": 6, "planner_quality": 6, "epic_architect": 6}
 
     with pytest.raises(ValueError, match="Unknown eval suite"):
         load_dataset("unknown_suite")
@@ -229,7 +229,13 @@ def test_live_eval_mode_with_mocked_langsmith_and_model(monkeypatch):
     # Mock evaluate() in langsmith.evaluation
     def make_fake_evaluate(raise_on_second=False):
         def fake_evaluate(target, *, data, evaluators, experiment_prefix, metadata, max_concurrency, client):
-            cases = load_dataset("planner_quality" if "planner" in data else "security_review")
+            cases = load_dataset(
+                "epic_architect"
+                if "epic" in data
+                else "planner_quality"
+                if "planner" in data
+                else "security_review"
+            )
             rows = []
             for idx, case in enumerate(cases[:2]):
                 inp = (

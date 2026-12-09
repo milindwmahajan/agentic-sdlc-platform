@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from ..backlog import store as backlog
 from ..backlog.dependencies import queue
 from ..backlog.routes import repository, safe
-from ..repositories.context import require_ready
+from ..repositories.context import current, require_ready
 from . import store
 from .models import Goal, Proposal
 
@@ -32,7 +32,12 @@ class Generate(BaseModel):
 
 @router.get("")
 async def listing():
-    return {"epics": await safe(store.listing, repository()), "queue": await safe(queue, repository())}
+    repo_prof = current.get() or {}
+    return {
+        "epics": await safe(store.listing, repository()),
+        "queue": await safe(queue, repository()),
+        "plan_approval_mode": repo_prof.get("plan_approval_mode", "manual"),
+    }
 
 
 @router.post("", status_code=201)

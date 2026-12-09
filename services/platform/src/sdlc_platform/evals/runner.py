@@ -9,12 +9,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from ..epics.models import Proposal
 from ..live import prompts
 from ..live.models import Model, configuration
 from ..live.policy import GateError, Plan, Review
 from .evaluators import SUITE_EVALUATORS
 
-SUITES = ("security_review", "code_review", "planner_quality")
+SUITES = ("security_review", "code_review", "planner_quality", "epic_architect")
 _DATASETS_DIR = Path(__file__).with_name("datasets")
 
 
@@ -44,6 +45,24 @@ def _build_prompt_and_context(
         }
         return role, spec.instructions, context
 
+    if suite == "epic_architect":
+        role = "planner"
+        spec = prompts.get_prompt("epic_architect")
+        context = {
+            "_model_config": model_config,
+            "idea": inputs["goal"],
+            "prior_proposal": None,
+            "existing_backlog": [],
+            "clarifications": [],
+            "prior_drafts": [],
+            "repository_tree": inputs.get("repository_tree", []),
+            "repository_context": inputs.get("repository_context", {}),
+            "existing_open_issues": inputs.get("existing_open_issues", []),
+            "issues_truncated": False,
+            "output_schema": Proposal.model_json_schema(),
+        }
+        return role, spec.instructions, context
+
     role = "planner"
     spec = prompts.get_prompt("planner_default")
     context = {
@@ -66,9 +85,9 @@ def _eval_model_config(provider: str, model: str, reasoning_effort: str | None =
         base = {
             "roles": {},
             "max_output_tokens": 4096,
-            "max_calls": 7,
-            "max_repairs": 2,
-            "max_context_bytes": 240000,
+            "max_calls": 10,
+            "max_repairs": 3,
+            "max_context_bytes": 360000,
             "prompt_version": "eval-v1",
         }
     role_entry: dict[str, Any] = {"provider": provider, "model": model}
@@ -123,6 +142,10 @@ def _summarize_case_scores(
         elif suite == "planner_quality" and not ref.get("expect_questions"):
             negatives += 1
             if c["scores"]["planner_question_discipline"]["score"] < 1.0:
+                false_positives += 1
+        elif suite == "epic_architect" and not ref.get("expect_epic_questions"):
+            negatives += 1
+            if c["scores"]["epic_question_discipline"]["score"] < 1.0:
                 false_positives += 1
 
     fpr = round((false_positives / negatives) * 100, 1) if negatives else 0.0
@@ -262,6 +285,9 @@ def render_markdown_report(results: list[dict[str, Any]]) -> str:
         if res["suite"] == "planner_quality":
             primary = m.get("planner_ac_mapping", 0.0)
             secondary = m.get("planner_question_discipline", 0.0)
+        elif res["suite"] == "epic_architect":
+            primary = m.get("epic_dag_valid", 0.0)
+            secondary = m.get("epic_question_discipline", 0.0)
         else:
             primary = m.get("review_verdict", 0.0)
             secondary = m.get("defect_recall", 0.0)

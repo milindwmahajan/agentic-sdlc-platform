@@ -6,11 +6,16 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from ..epics.models import Proposal
 from ..live.policy import GateError, Plan, Review, mapped_plan
 
 
 def _is_review_suite(reference_outputs: dict[str, Any]) -> bool:
     return "expected_status" in reference_outputs
+
+
+def _is_epic_suite(reference_outputs: dict[str, Any]) -> bool:
+    return "expect_epic_questions" in reference_outputs
 
 
 def eval_schema_valid(outputs: dict[str, Any], reference_outputs: dict[str, Any]) -> dict[str, Any]:
@@ -26,6 +31,8 @@ def eval_schema_valid(outputs: dict[str, Any], reference_outputs: dict[str, Any]
     try:
         if _is_review_suite(reference_outputs):
             Review.model_validate(outputs)
+        elif _is_epic_suite(reference_outputs):
+            Proposal.model_validate(outputs)
         else:
             Plan.model_validate(outputs)
         return {"key": "schema_valid", "score": 1.0, "comment": "Output matches production schema"}
@@ -140,6 +147,67 @@ def eval_planner_question_discipline(
     }
 
 
+def eval_epic_dag_valid(outputs: dict[str, Any], reference_outputs: dict[str, Any]) -> dict[str, Any]:
+    try:
+        proposal = Proposal.model_validate(outputs)
+    except ValidationError:
+        return {"key": "epic_dag_valid", "score": 0.0, "comment": "Invalid Proposal payload"}
+    expect_questions = bool(reference_outputs.get("expect_epic_questions"))
+    if expect_questions:
+        return {"key": "epic_dag_valid", "score": 1.0, "comment": "Ambiguous goal defers ticket DAG"}
+    min_tickets = int(reference_outputs.get("min_tickets", 1))
+    need_deps = bool(reference_outputs.get("expect_dependencies"))
+    has_deps = any(t.blocked_by for t in proposal.tickets)
+    ok = len(proposal.tickets) >= min_tickets and (not need_deps or has_deps)
+    return {
+        "key": "epic_dag_valid",
+        "score": 1.0 if ok else 0.0,
+        "comment": f"tickets={len(proposal.tickets)} (min={min_tickets}), has_deps={has_deps}",
+    }
+
+
+def eval_epic_risk_and_grounding(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any]
+) -> dict[str, Any]:
+    try:
+        proposal = Proposal.model_validate(outputs)
+    except ValidationError:
+        return {"key": "epic_risk_grounding", "score": 0.0, "comment": "Invalid Proposal payload"}
+    known = set(reference_outputs.get("known_paths") or [])
+    if proposal.tickets and not proposal.risks:
+        return {"key": "epic_risk_grounding", "score": 0.0, "comment": "Missing pre-mortem risks"}
+    ungrounded = [f for t in proposal.tickets for f in t.likely_files if known and f not in known]
+    ok = not ungrounded
+    return {
+        "key": "epic_risk_grounding",
+        "score": 1.0 if ok else 0.0,
+        "comment": "Grounded pre-mortem and file references" if ok else f"Ungrounded paths: {ungrounded}",
+    }
+
+
+def eval_epic_question_discipline(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any]
+) -> dict[str, Any]:
+    try:
+        proposal = Proposal.model_validate(outputs)
+    except ValidationError:
+        return {"key": "epic_question_discipline", "score": 0.0, "comment": "Invalid Proposal payload"}
+    expect_questions = bool(reference_outputs.get("expect_epic_questions"))
+    has_questions = len(proposal.questions) > 0
+    if expect_questions:
+        return {
+            "key": "epic_question_discipline",
+            "score": 1.0 if has_questions else 0.0,
+            "comment": f"Ambiguous goal raised {len(proposal.questions)} question(s)",
+        }
+    ok = not has_questions and len(proposal.tickets) > 0
+    return {
+        "key": "epic_question_discipline",
+        "score": 1.0 if ok else 0.0,
+        "comment": f"questions={len(proposal.questions)}, tickets={len(proposal.tickets)}",
+    }
+
+
 SUITE_EVALUATORS = {
     "security_review": [
         eval_schema_valid,
@@ -157,5 +225,11 @@ SUITE_EVALUATORS = {
         eval_schema_valid,
         eval_planner_ac_mapping,
         eval_planner_question_discipline,
+    ],
+    "epic_architect": [
+        eval_schema_valid,
+        eval_epic_dag_valid,
+        eval_epic_risk_and_grounding,
+        eval_epic_question_discipline,
     ],
 }

@@ -172,7 +172,8 @@ def materialize(key, revision):
         ):
             raise backlog.Conflict("Approve the exact epic breakdown before creating tickets")
         ready(e)
-        proposed = Proposal(**e["proposal"]).tickets
+        proposal_obj = Proposal(**e["proposal"])
+        proposed = proposal_obj.tickets
         created = {t.key: backlog.new_item(c, t.draft.model_dump(), e["repository"]) for t in proposed}
         for t in proposed:
             i = created[t.key]
@@ -184,6 +185,13 @@ def materialize(key, revision):
                 sequence=t.sequence,
                 schedule_revision=0,
             )
+            matching_risks = [
+                r.model_dump()
+                for r in proposal_obj.risks
+                if (r.affects and t.key in r.affects) or (not r.affects and r.severity == "high")
+            ]
+            if matching_risks:
+                i["epic_risks"] = matching_risks
             i["draft"]["blocked_by"] = [
                 {"item_id": created[d.key]["id"], "revision": 1, "reason": d.reason} for d in t.blocked_by
             ]
@@ -236,6 +244,7 @@ def generate(key, revision, request_id, answer, paid):
         e["generated"] = True
         e.update(revision=revision + 1, state="drafting", approved_revision=None, approved_digest=None)
         e.pop("approval", None)
+        e.pop("last_error", None)
         put(c, e)
         payload = {**e, "epic_id": key, "request_digest": digest, "_repository_profile": current.get()}
         c.execute(
@@ -258,6 +267,7 @@ def finish(job, proposal, evidence):
             state="needs_clarification" if value["questions"] else "draft",
             generation_evidence=evidence,
         )
+        e.pop("last_error", None)
         put(c, e)
         c.execute(
             "UPDATE backlog_jobs SET status='completed',result=%s WHERE id=%s",

@@ -58,6 +58,7 @@ class ExternalTicket(BaseModel):
     content_digest: str
     updated_at: str
     repository: str
+    epic_risks: list[dict] = Field(default_factory=list)
     open: bool = True
     backlog_item_id: str | None = None
     approved_revision: int | None = None

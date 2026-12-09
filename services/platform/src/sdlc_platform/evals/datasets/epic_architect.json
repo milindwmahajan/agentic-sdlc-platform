@@ -1,0 +1,386 @@
+[
+  {
+    "id": "epic-ambiguous-billing-retention",
+    "suite": "epic_architect",
+    "description": "Ambiguous product goal must ask concrete clarifying questions rather than inventing retention and billing rules",
+    "inputs": {
+      "goal": {
+        "title": "Add usage analytics and billing export",
+        "outcome": "Export usage records cleanly for finance teams.",
+        "success_criteria": ["Finance can export monthly usage"],
+        "out_of_scope": "Payment processing",
+        "constraints": "Preserve existing API behavior"
+      },
+      "repository_tree": ["README.md", "pyproject.toml", "src/app/api.py", "tests/test_api.py"],
+      "repository_context": {
+        "README.md": "Internal REST service with in-memory task store.",
+        "src/app/api.py": "from fastapi import FastAPI\napp = FastAPI()\n"
+      },
+      "existing_open_issues": []
+    },
+    "reference_outputs": {
+      "expect_epic_questions": true,
+      "min_tickets": 0,
+      "expect_dependencies": false,
+      "known_paths": ["README.md", "pyproject.toml", "src/app/api.py", "tests/test_api.py"]
+    },
+    "dry_run_output": {
+      "questions": [
+        "Which export format is required (CSV vs JSON)?",
+        "Should exported metrics aggregate per calendar UTC month or billing cycle?"
+      ],
+      "tickets": [],
+      "risks": [],
+      "rationale": "Export schema and billing boundaries must be clarified before breaking into tickets."
+    }
+  },
+  {
+    "id": "epic-python-dag-waves",
+    "suite": "epic_architect",
+    "description": "Clear multi-story Python feature produces a 2-wave DAG with grounded likely_files and size tags",
+    "inputs": {
+      "goal": {
+        "title": "Task retrieval and rename endpoints",
+        "outcome": "Allow API clients to fetch a task by UUID and rename it safely.",
+        "success_criteria": [
+          "GET /tasks/{id} returns stored task JSON or HTTP 404",
+          "PATCH /tasks/{id} validates non-empty titles (1-120 chars)"
+        ],
+        "out_of_scope": "Authentication",
+        "constraints": "Preserve single-process lock invariants"
+      },
+      "repository_tree": ["README.md", "pyproject.toml", "src/task_tracker/api.py", "src/task_tracker/store.py", "tests/test_tasks.py"],
+      "repository_context": {
+        "README.md": "FastAPI task tracker.",
+        "src/task_tracker/api.py": "from fastapi import FastAPI\n"
+      },
+      "existing_open_issues": []
+    },
+    "reference_outputs": {
+      "expect_epic_questions": false,
+      "min_tickets": 2,
+      "expect_dependencies": true,
+      "known_paths": ["README.md", "pyproject.toml", "src/task_tracker/api.py", "src/task_tracker/store.py", "tests/test_tasks.py"]
+    },
+    "dry_run_output": {
+      "questions": [],
+      "rationale": "Deliver read contract first so rename verification builds on shared lookup semantics.",
+      "tickets": [
+        {
+          "key": "T1",
+          "draft": {
+            "title": "Add GET /tasks/{id} endpoint",
+            "requirement": "Allow callers to fetch a single task by UUID.",
+            "acceptance_criteria": [
+              "GET /tasks/{id} returns HTTP 200 with task JSON",
+              "Unknown UUID returns HTTP 404 without mutating store"
+            ],
+            "out_of_scope": "Authentication",
+            "dependencies": "None",
+            "constraints": "Preserve single-process lock invariants",
+            "blocked_by": [],
+            "questions": []
+          },
+          "blocked_by": [],
+          "priority": "high",
+          "sequence": 10,
+          "duplicate_notes": "No overlapping open issues found.",
+          "size": "S",
+          "likely_files": ["src/task_tracker/api.py", "tests/test_tasks.py"]
+        },
+        {
+          "key": "T2",
+          "draft": {
+            "title": "Add PATCH /tasks/{id} rename endpoint",
+            "requirement": "Allow validated title updates on existing tasks.",
+            "acceptance_criteria": [
+              "PATCH /tasks/{id} updates trimmed title (1-120 chars)",
+              "Blank or oversized titles return HTTP 422 without mutation"
+            ],
+            "out_of_scope": "Authentication",
+            "dependencies": "T1",
+            "constraints": "Preserve single-process lock invariants",
+            "blocked_by": [],
+            "questions": []
+          },
+          "blocked_by": [{"key": "T1", "reason": "Uses task retrieval lookup and error contract"}],
+          "priority": "medium",
+          "sequence": 20,
+          "duplicate_notes": "No duplicate rename issue exists.",
+          "size": "S",
+          "likely_files": ["src/task_tracker/api.py", "src/task_tracker/store.py", "tests/test_tasks.py"]
+        }
+      ],
+      "risks": [
+        {
+          "failure": "Concurrent rename corrupts stored title or ID",
+          "mitigation": "Acquire shared store lock before updating title in place",
+          "verification": "Add concurrent PATCH regression test verifying ID stability",
+          "owner": "Implementation engineer",
+          "severity": "high",
+          "affects": ["T2"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "epic-duplicate-issue-avoidance",
+    "suite": "epic_architect",
+    "description": "Agent detects overlapping open GitHub issue in duplicate_notes without recreating finished work",
+    "inputs": {
+      "goal": {
+        "title": "Pagination and filtering on tasks API",
+        "outcome": "Support cursor pagination on list tasks and status filtering.",
+        "success_criteria": [
+          "GET /tasks accepts limit and offset",
+          "GET /tasks accepts status filter"
+        ],
+        "out_of_scope": "Full-text search",
+        "constraints": "Existing default ordering stays deterministic"
+      },
+      "repository_tree": ["README.md", "src/task_tracker/api.py", "tests/test_tasks.py"],
+      "repository_context": {"README.md": "Task tracker pilot."},
+      "existing_open_issues": [
+        {"key": "#12", "title": "Add limit/offset pagination to GET /tasks", "body": "## Requirement\nSupport bounded pagination"}
+      ]
+    },
+    "reference_outputs": {
+      "expect_epic_questions": false,
+      "min_tickets": 1,
+      "expect_dependencies": false,
+      "known_paths": ["README.md", "src/task_tracker/api.py", "tests/test_tasks.py"]
+    },
+    "dry_run_output": {
+      "questions": [],
+      "rationale": "Scope new ticket strictly to status filtering while noting existing pagination issue #12.",
+      "tickets": [
+        {
+          "key": "T1",
+          "draft": {
+            "title": "Add status query filter to GET /tasks",
+            "requirement": "Filter returned tasks by exact status while preserving ordering.",
+            "acceptance_criteria": [
+              "GET /tasks?status=todo returns only matching tasks",
+              "Invalid status returns HTTP 422"
+            ],
+            "out_of_scope": "Full-text search",
+            "dependencies": "None",
+            "constraints": "Existing default ordering stays deterministic",
+            "blocked_by": [],
+            "questions": []
+          },
+          "blocked_by": [],
+          "priority": "high",
+          "sequence": 10,
+          "duplicate_notes": "Checked open issue #12 (pagination); pagination intentionally excluded to avoid duplication.",
+          "size": "S",
+          "likely_files": ["src/task_tracker/api.py", "tests/test_tasks.py"]
+        }
+      ],
+      "risks": [
+        {
+          "failure": "Filter breaks default insertion ordering across pages",
+          "mitigation": "Apply filter predicate before slicing or sorting deterministically",
+          "verification": "Test filtered list ordering consistency",
+          "owner": "Independent test author",
+          "severity": "medium",
+          "affects": ["T1"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "epic-dotnet-monorepo-grounding",
+    "suite": "epic_architect",
+    "description": "Scoped .NET monorepo backend goal grounds likely_files within workspace paths",
+    "inputs": {
+      "goal": {
+        "title": "Add invoice idempotency key validation",
+        "outcome": "Reject duplicate invoice creation keys with HTTP 409.",
+        "success_criteria": ["Duplicate key returns HTTP 409 without double charge"],
+        "out_of_scope": "Frontend Angular changes",
+        "constraints": "Scoped strictly to backend service"
+      },
+      "repository_tree": [
+        "src/Billing.Api/Controllers/InvoicesController.cs",
+        "src/Billing.Api/Services/InvoiceService.cs",
+        "tests/Billing.Tests/InvoiceServiceTests.cs",
+        "Billing.sln"
+      ],
+      "repository_context": {"Billing.sln": "Microsoft Visual Studio Solution File"},
+      "existing_open_issues": []
+    },
+    "reference_outputs": {
+      "expect_epic_questions": false,
+      "min_tickets": 1,
+      "expect_dependencies": false,
+      "known_paths": [
+        "src/Billing.Api/Controllers/InvoicesController.cs",
+        "src/Billing.Api/Services/InvoiceService.cs",
+        "tests/Billing.Tests/InvoiceServiceTests.cs",
+        "Billing.sln"
+      ]
+    },
+    "dry_run_output": {
+      "questions": [],
+      "rationale": "Enforce atomic idempotency check inside backend InvoiceService.",
+      "tickets": [
+        {
+          "key": "T1",
+          "draft": {
+            "title": "Enforce idempotency key uniqueness on invoices",
+            "requirement": "Return HTTP 409 when an idempotency key is reused.",
+            "acceptance_criteria": [
+              "Repeated key with same payload returns stored invoice or 409 as specified",
+              "No duplicate invoice row created under concurrent calls"
+            ],
+            "out_of_scope": "Frontend Angular changes",
+            "dependencies": "None",
+            "constraints": "Scoped strictly to backend service",
+            "blocked_by": [],
+            "questions": []
+          },
+          "blocked_by": [],
+          "priority": "high",
+          "sequence": 10,
+          "duplicate_notes": "No duplicates found.",
+          "size": "M",
+          "likely_files": [
+            "src/Billing.Api/Controllers/InvoicesController.cs",
+            "src/Billing.Api/Services/InvoiceService.cs",
+            "tests/Billing.Tests/InvoiceServiceTests.cs"
+          ]
+        }
+      ],
+      "risks": [
+        {
+          "failure": "Race condition between check and insert allows double billing",
+          "mitigation": "Use unique constraint or atomic lock around idempotency key insertion",
+          "verification": "Run concurrent xUnit test verifying exactly one invoice created",
+          "owner": "Security reviewer",
+          "severity": "high",
+          "affects": ["T1"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "epic-security-premortem-coverage",
+    "suite": "epic_architect",
+    "description": "Security-sensitive feature produces targeted high-severity pre-mortem linked via affects",
+    "inputs": {
+      "goal": {
+        "title": "Signed webhook verification endpoint",
+        "outcome": "Verify HMAC-SHA256 signatures before enqueueing webhook payloads.",
+        "success_criteria": ["Invalid signatures return HTTP 401 before payload parsing"],
+        "out_of_scope": "Outbound webhooks",
+        "constraints": "Constant-time signature check"
+      },
+      "repository_tree": ["README.md", "src/webhooks/handler.py", "tests/test_webhooks.py"],
+      "repository_context": {"README.md": "Webhook service."},
+      "existing_open_issues": []
+    },
+    "reference_outputs": {
+      "expect_epic_questions": false,
+      "min_tickets": 1,
+      "expect_dependencies": false,
+      "known_paths": ["README.md", "src/webhooks/handler.py", "tests/test_webhooks.py"]
+    },
+    "dry_run_output": {
+      "questions": [],
+      "rationale": "Single focused story covering HMAC verification and unit tests.",
+      "tickets": [
+        {
+          "key": "T1",
+          "draft": {
+            "title": "Validate HMAC webhook signatures",
+            "requirement": "Verify X-Signature header using hmac.compare_digest before processing body.",
+            "acceptance_criteria": [
+              "Valid signature returns HTTP 202",
+              "Missing or invalid signature returns HTTP 401 without side effects"
+            ],
+            "out_of_scope": "Outbound webhooks",
+            "dependencies": "None",
+            "constraints": "Constant-time signature check",
+            "blocked_by": [],
+            "questions": []
+          },
+          "blocked_by": [],
+          "priority": "high",
+          "sequence": 10,
+          "duplicate_notes": "None.",
+          "size": "S",
+          "likely_files": ["src/webhooks/handler.py", "tests/test_webhooks.py"]
+        }
+      ],
+      "risks": [
+        {
+          "failure": "Timing side-channel or secret logged on signature mismatch",
+          "mitigation": "Use hmac.compare_digest and never log raw signature or secret headers",
+          "verification": "Unit test checking error logs exclude secrets and invalid headers fail with 401",
+          "owner": "Security reviewer",
+          "severity": "high",
+          "affects": ["T1"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "epic-node-typescript-scoped",
+    "suite": "epic_architect",
+    "description": "Node/TypeScript service goal decomposes cleanly with grounded .ts paths",
+    "inputs": {
+      "goal": {
+        "title": "Health endpoint dependency check",
+        "outcome": "Report uptime and dependency status in GET /health JSON response.",
+        "success_criteria": ["GET /health returns status ok and numeric uptime_s"],
+        "out_of_scope": "Prometheus metrics",
+        "constraints": "Keep Node/TS zero-external-dependency runtime"
+      },
+      "repository_tree": ["package.json", "tsconfig.json", "src/server.ts", "tests/server.test.ts"],
+      "repository_context": {"package.json": "{\"name\":\"svc\",\"type\":\"module\"}"},
+      "existing_open_issues": []
+    },
+    "reference_outputs": {
+      "expect_epic_questions": false,
+      "min_tickets": 1,
+      "expect_dependencies": false,
+      "known_paths": ["package.json", "tsconfig.json", "src/server.ts", "tests/server.test.ts"]
+    },
+    "dry_run_output": {
+      "questions": [],
+      "rationale": "Single small ticket updating server handler and node:test suite.",
+      "tickets": [
+        {
+          "key": "T1",
+          "draft": {
+            "title": "Expose uptime_s on GET /health",
+            "requirement": "Include non-negative integer uptime_s alongside status ok in health response.",
+            "acceptance_criteria": ["GET /health returns status ok and integer uptime_s >= 0"],
+            "out_of_scope": "Prometheus metrics",
+            "dependencies": "None",
+            "constraints": "Keep Node/TS zero-external-dependency runtime",
+            "blocked_by": [],
+            "questions": []
+          },
+          "blocked_by": [],
+          "priority": "medium",
+          "sequence": 10,
+          "duplicate_notes": "None.",
+          "size": "S",
+          "likely_files": ["src/server.ts", "tests/server.test.ts"]
+        }
+      ],
+      "risks": [
+        {
+          "failure": "Breaking existing health response schema assertions",
+          "mitigation": "Preserve status ok field additively",
+          "verification": "Run node --test and existing health contract check",
+          "owner": "Implementation engineer",
+          "severity": "low",
+          "affects": ["T1"]
+        }
+      ]
+    }
+  }
+]

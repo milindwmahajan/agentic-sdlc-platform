@@ -1,11 +1,16 @@
 import asyncio
 import os
+from typing import Any
+
+from pydantic import ValidationError
 
 from ..live import diagnostics, prompts, tracing
 from ..live.catalog import resolve_selection
 from ..live.models import Model, configuration
 from ..live.policy import GateError, profile
 from ..live.providers import GitHub
+from ..live.staging import scoped_path
+from ..stacks import adapter, get_adapter, is_test
 from ..storage import get_model_profile, runner_health
 from ..tickets.broker import github_issues
 from ..tickets.models import fingerprint
@@ -13,6 +18,115 @@ from ..tickets.providers import PROVIDERS
 from ..tickets.store import config as intake_config
 from . import store
 from .models import AIResult, check
+
+_SIZE_ALIASES = {"s": "S", "small": "S", "m": "M", "medium": "M", "l": "L", "large": "L"}
+
+
+def _clean_str_list(values: Any) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    return [v.strip() for v in values if isinstance(v, str) and v.strip()]
+
+
+def build_planning_context(
+    files: dict[str, str],
+    repo_profile: dict,
+    *,
+    max_total_chars: int = 60_000,
+) -> tuple[list[str], dict[str, str]]:
+    """Build workspace-scoped repository tree and bounded planning file context."""
+    stack_id = adapter(repo_profile)
+    spec = get_adapter(stack_id)
+    workspace_root = repo_profile.get("workspace_root", "")
+    scoped_files: list[tuple[int, int, str, str]] = []
+    tree: list[str] = []
+    for path in sorted(files):
+        rel = scoped_path(path, workspace_root)
+        if rel is None:
+            continue
+        tree.append(rel)
+        name = rel.rsplit("/", 1)[-1].upper()
+        if name.startswith("README") or spec.is_manifest(rel):
+            scoped_files.append((0, 8_000, rel, files[path]))
+        elif rel.startswith(("docs/", "adr/", "specs/")):
+            scoped_files.append((1, 4_000, rel, files[path]))
+        elif is_test(rel, stack_id, ""):
+            scoped_files.append((3, 4_000, rel, files[path]))
+        elif rel.startswith("src/") or rel.endswith(tuple(spec.source_suffixes)):
+            scoped_files.append((2, 8_000, rel, files[path]))
+    selected: dict[str, str] = {}
+    used = 0
+    for _tier, per_limit, rel, text in sorted(scoped_files, key=lambda item: (item[0], item[2])):
+        remaining = max_total_chars - used
+        if remaining <= 0:
+            break
+        snippet = text[: min(per_limit, remaining)]
+        selected[rel] = snippet
+        used += len(snippet)
+    return tree[:300], selected
+
+
+def normalize_ai_proposal(raw: Any) -> Any:
+    """Normalize minor LLM formatting noise before strict Proposal schema validation."""
+    if not isinstance(raw, dict):
+        return raw
+    cleaned = dict(raw)
+    cleaned["questions"] = _clean_str_list(cleaned.get("questions", []))
+    if isinstance(cleaned.get("rationale"), str):
+        cleaned["rationale"] = cleaned["rationale"].strip()[:2000]
+    tickets = []
+    for item in cleaned.get("tickets") or []:
+        if not isinstance(item, dict):
+            tickets.append(item)
+            continue
+        t = dict(item)
+        if isinstance(t.get("key"), str):
+            t["key"] = t["key"].strip()
+        if isinstance(t.get("priority"), str):
+            t["priority"] = t["priority"].strip().lower()
+        if isinstance(t.get("size"), str):
+            sz = t["size"].strip().lower()
+            t["size"] = None if not sz else _SIZE_ALIASES.get(sz, t["size"].strip())
+        if isinstance(t.get("duplicate_notes"), str):
+            t["duplicate_notes"] = t["duplicate_notes"].strip()[:1000]
+        t["likely_files"] = _clean_str_list(t.get("likely_files", []))[:12]
+        if isinstance(t.get("blocked_by"), list):
+            t["blocked_by"] = [
+                {
+                    **dep,
+                    **({"key": dep["key"].strip()} if isinstance(dep.get("key"), str) else {}),
+                    **({"reason": dep["reason"].strip()[:500]} if isinstance(dep.get("reason"), str) else {}),
+                }
+                if isinstance(dep, dict)
+                else dep
+                for dep in t["blocked_by"]
+            ]
+        if isinstance(t.get("draft"), dict):
+            d = dict(t["draft"])
+            for field in ("title", "requirement", "out_of_scope", "dependencies", "constraints"):
+                if isinstance(d.get(field), str):
+                    d[field] = d[field].strip()
+            d["acceptance_criteria"] = _clean_str_list(d.get("acceptance_criteria", []))[:12]
+            d["questions"] = _clean_str_list(d.get("questions", []))[:10]
+            d["blocked_by"] = []
+            t["draft"] = d
+        tickets.append(t)
+    cleaned["tickets"] = tickets
+    risks = []
+    for item in cleaned.get("risks") or []:
+        if not isinstance(item, dict):
+            risks.append(item)
+            continue
+        r = dict(item)
+        if isinstance(r.get("severity"), str):
+            r["severity"] = r["severity"].strip().lower()
+        for field in ("failure", "mitigation", "verification", "owner"):
+            if isinstance(r.get(field), str):
+                r[field] = r[field].strip()
+        r["affects"] = _clean_str_list(r.get("affects", []))[:10]
+        risks.append(r)
+    cleaned["risks"] = risks
+    return cleaned
 
 
 def draft_with_ai(job):
@@ -34,6 +148,8 @@ def draft_with_ai(job):
     config = resolve_selection(selection, health["model_catalog"], configuration())
     existing = store.listing()["items"]
     prior = [i for i in existing if i.get("session_id") == p.get("session_id") and p.get("session_id")]
+    repo_profile = profile()
+    repo_tree, repo_context = build_planning_context(files, repo_profile)
     context = {
         "_model_config": config,
         "idea": p.get("goal") if epic else p["idea"],
@@ -44,10 +160,9 @@ def draft_with_ai(job):
         "clarifications": p["answers"],
         "prior_drafts": [i["draft"] for i in prior][-5:],
         "base_sha": base["sha"],
-        "stack_adapter": profile().get("stack_adapter", "python-pytest-ruff"),
-        "repository_context": {
-            k: v[:12000] for k, v in files.items() if k == "README.md" or k.startswith("src/")
-        },
+        "stack_adapter": repo_profile.get("stack_adapter", "python-pytest-ruff"),
+        "repository_tree": repo_tree,
+        "repository_context": repo_context,
         "existing_open_issues": [{"key": i.key, "title": i.title, "body": i.body[:1000]} for i in issues][
             :100
         ],
@@ -70,7 +185,8 @@ def draft_with_ai(job):
         )
         span.set_outputs({"has_usage": bool(usage), "kind": job_kind})
     if epic:
-        return Proposal.model_validate(result).model_dump(), {
+        normalized = normalize_ai_proposal(result)
+        return Proposal.model_validate(normalized).model_dump(), {
             "usage": usage,
             "base_sha": base["sha"],
             "context_digest": fingerprint(context),
@@ -141,11 +257,17 @@ def scoped_process(job):
         status = result.pop("status")
         store.finish(job, status, result)
     except Exception as exc:  # noqa: BLE001 -- never retry a potentially billed or externally committed operation
-        message = (
-            str(exc)
-            if isinstance(exc, (GateError, store.Conflict))
-            else "Operation failed or response invalid; no automatic retry. Manual editing remains available."
-        )
+        if isinstance(exc, (GateError, store.Conflict)):
+            message = str(exc)
+        elif isinstance(exc, ValidationError):
+            message = (
+                f"Model output failed schema validation ({exc.error_count()} errors); "
+                "no automatic retry. Manual editing remains available."
+            )
+        else:
+            message = (
+                "Operation failed or response invalid; no automatic retry. Manual editing remains available."
+            )
         store.finish(job, "uncertain" if job["kind"] == "publish" else "failed", {"message": message})
 
 

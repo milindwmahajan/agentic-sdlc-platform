@@ -32,6 +32,8 @@ class ProposedTicket(BaseModel):
     priority: Literal["high", "medium", "low"] = "medium"
     sequence: int = Field(default=100, ge=0, le=10000)
     duplicate_notes: str = Field(default="", max_length=1000)
+    size: Literal["S", "M", "L"] | None = None
+    likely_files: list[str] = Field(default_factory=list, max_length=12)
 
 
 class Risk(BaseModel):
@@ -41,6 +43,7 @@ class Risk(BaseModel):
     verification: str = Field(min_length=5, max_length=1000)
     owner: str = Field(min_length=2, max_length=120)
     severity: Literal["high", "medium", "low"] = "medium"
+    affects: list[str] = Field(default_factory=list, max_length=10)
 
 
 class Proposal(BaseModel):
