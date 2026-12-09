@@ -84,3 +84,47 @@ test('Enterprise .NET and Angular monorepo onboarding configures scoped presets'
  await expect(page.getByText(/vitest run or jest --ci/)).toBeVisible();
  await expect(page.getByLabel('Repository execution stack').locator('option')).toHaveCount(5);
 });
+test('Manage selects active repo for editing and surfaces exact 422 validation errors',async({page})=>{
+ let forceDisplayError=false;
+ let items:any[]=[{slug:'example/task-tracker-pilot',display_name:'Existing pilot',default_branch:'main',workspace_root:'',status:'ready',revision:1,allowed_paths:['src/**'],protected_paths:[],stack_adapter:'python-pytest-ruff',test_command:['pytest','tests'],lint_command:['ruff','check','.'],merge_mode:'manual',plan_approval_mode:'manual'}];
+ let postCount=0;
+ await page.route('**/v1/**',async(route:any)=>{
+  const path=new URL(route.request().url()).pathname,method=route.request().method();
+  if(path==='/v1/repositories'&&method==='GET')return route.fulfill({json:items});
+  if(path==='/v1/repositories'&&method==='POST'){
+   postCount++;
+   if(forceDisplayError){
+    return route.fulfill({status:422,json:{detail:[{loc:['body','display_name'],msg:'String should have at least 1 character'}]}});
+   }
+  }
+  if(path==='/v1/repositories'&&method==='PUT'){
+   const b=route.request().postDataJSON();
+   const value={...b,status:'draft',revision:b.expected_revision+1,doctor:null};
+   items=[value];
+   return route.fulfill({status:200,json:value});
+  }
+  return route.fulfill({json:path.endsWith('/health')?{status:'ok'}:path.endsWith('/status')?{ready:false,reason:'No live models used'}:[]});
+ });
+ await page.goto('/');
+ await page.getByRole('button',{name:'Manage Repositories',exact:true}).click();
+ await expect(page.getByText(/Editing example\/task-tracker-pilot/)).toBeVisible();
+ await page.getByLabel('Repository plan approval policy').selectOption('auto_when_clear');
+ const savedPut=page.waitForRequest(r=>r.url().endsWith('/v1/repositories')&&r.method()==='PUT');
+ await page.getByRole('button',{name:'Save repository draft'}).click();
+ const putReq=await savedPut;
+ expect(putReq.postDataJSON()).toMatchObject({slug:'example/task-tracker-pilot',expected_revision:1,plan_approval_mode:'auto_when_clear'});
+ await expect(page.getByText('Existing pilot · draft · v2',{exact:true})).toBeVisible();
+
+ // Blank onboarding form refuses empty slug submit locally
+ await page.getByRole('button',{name:'Onboard repository',exact:true}).click();
+ await expect(page.getByText(/Onboarding a new repository/)).toBeVisible();
+ await page.getByRole('button',{name:'Save repository draft'}).click();
+ await expect(page.getByRole('alert')).toContainText('Select an onboarded repository above');
+ expect(postCount).toBe(0);
+
+ // 422 array errors surface field name and reason instead of generic fallback
+ forceDisplayError=true;
+ await page.getByLabel('GitHub repository slug').fill('team/missing-name');
+ await page.getByRole('button',{name:'Save repository draft'}).click();
+ await expect(page.getByRole('alert')).toContainText('display_name: String should have at least 1 character');
+});

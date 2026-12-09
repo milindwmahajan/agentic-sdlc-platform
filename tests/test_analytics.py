@@ -153,6 +153,7 @@ def test_postgres_active_all_scoping_and_readiness(monkeypatch):
     migrate()
     with connection() as c:
         c.execute("DELETE FROM run_snapshots WHERE id LIKE 'analytics-test-%'")
+        c.execute("DELETE FROM epics WHERE id LIKE 'analytics-test-%'")
         for slug in ("analytics/one", "analytics/two"):
             r = {**sample(), "id": "analytics-test-" + slug, "repository": slug}
             c.execute("INSERT INTO run_snapshots(id,revision,payload) VALUES (%s,1,%s)", (r["id"], Jsonb(r)))
@@ -160,6 +161,33 @@ def test_postgres_active_all_scoping_and_readiness(monkeypatch):
             "INSERT INTO pr_recoveries(parent_id,head,base,run_id,request) VALUES (%s,'old','new',%s,'{}')",
             ("analytics-test-analytics/one", "analytics-test-recovery"),
         )
+        for epic in (
+            {
+                "id": "analytics-test-epic-pending",
+                "repository": "analytics/two",
+                "state": "ready_for_approval",
+                "revision": 2,
+                "goal": {"title": "Pending Board Epic"},
+                "proposal": {"tickets": [{"id": "t1"}, {"id": "t2"}], "questions": [{"id": "q1"}]},
+            },
+            {
+                "id": "analytics-test-epic-done",
+                "repository": "analytics/two",
+                "state": "materialized",
+                "revision": 3,
+                "goal": {"title": "Materialized Epic"},
+                "proposal": {"tickets": [], "questions": []},
+            },
+            {
+                "id": "analytics-test-epic-other",
+                "repository": "analytics/one",
+                "state": "draft",
+                "revision": 1,
+                "goal": {"title": "Other Repo Epic"},
+                "proposal": {"tickets": [], "questions": []},
+            },
+        ):
+            c.execute("INSERT INTO epics(id,payload) VALUES (%s,%s)", (epic["id"], Jsonb(epic)))
     try:
         with scope({"repository": "analytics/one"}):
             active, _, _ = analytics.source()
@@ -172,6 +200,23 @@ def test_postgres_active_all_scoping_and_readiness(monkeypatch):
         result = client.get("/v1/board", headers={"x-sdlc-repository": "analytics/two"})
         assert result.status_code == 200
         assert [r["repository"] for r in result.json()["runs"]] == ["analytics/two"]
+        assert result.json()["epics"] == [
+            {
+                "id": "analytics-test-epic-pending",
+                "title": "Pending Board Epic",
+                "state": "ready_for_approval",
+                "revision": 2,
+                "repository": "analytics/two",
+                "ticket_count": 2,
+                "question_count": 1,
+            }
+        ]
+        all_board = client.get("/v1/board?scope=all", headers={"x-sdlc-repository": "analytics/two"})
+        assert all_board.status_code == 200
+        assert {"analytics-test-epic-pending", "analytics-test-epic-other"} <= {
+            e["id"] for e in all_board.json()["epics"]
+        }
+        assert "analytics-test-epic-done" not in {e["id"] for e in all_board.json()["epics"]}
         result = client.get("/v1/analytics?window=all", headers={"x-sdlc-repository": "analytics/one"})
         assert result.status_code == 200
         assert result.json()["funnel"][1]["count"] == 1
@@ -179,3 +224,4 @@ def test_postgres_active_all_scoping_and_readiness(monkeypatch):
         with connection() as c:
             c.execute("DELETE FROM pr_recoveries WHERE run_id='analytics-test-recovery'")
             c.execute("DELETE FROM run_snapshots WHERE id LIKE 'analytics-test-%'")
+            c.execute("DELETE FROM epics WHERE id LIKE 'analytics-test-%'")

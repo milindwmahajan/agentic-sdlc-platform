@@ -279,11 +279,33 @@ def board(scope: Literal["active", "all"] = "active"):
     from .backlog.dependencies import with_delivery
     from .backlog.models import check
 
+    repo = selected() or PILOT
     runs, items, truncated = source(scope, 1000)
+    with connection() as c:
+        epic_rows = c.execute(
+            """SELECT payload FROM epics
+            WHERE COALESCE(payload->>'state', '') NOT IN ('materialized', 'archived')
+            AND (%s OR COALESCE(payload->>'repository', %s) = %s)
+            ORDER BY COALESCE(payload->>'updated_at', '') DESC, id""",
+            (scope == "all", PILOT, repo),
+        ).fetchall()
+    epics = [
+        {
+            "id": e["id"],
+            "title": (e.get("goal") or {}).get("title") or "",
+            "state": e.get("state") or "draft",
+            "revision": e.get("revision") or 1,
+            "repository": e.get("repository") or PILOT,
+            "ticket_count": len((e.get("proposal") or {}).get("tickets") or []),
+            "question_count": len((e.get("proposal") or {}).get("questions") or []),
+        }
+        for (e,) in epic_rows
+    ]
     return {
         "runs": runs,
         "items": with_delivery([{**i, "readiness": check(i)} for i in items]),
+        "epics": epics,
         "truncated": truncated,
         "limit": 1000,
-        "repository": selected() or PILOT,
+        "repository": repo,
     }

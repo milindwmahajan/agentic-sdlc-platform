@@ -45,3 +45,72 @@ test('backlog ticket list highlights selection, filters, and toggles visibility'
  await page.getByRole('searchbox',{name:'Search backlog tickets'}).fill('missing-ticket');
  await expect(nav.getByText('No tickets match')).toBeVisible();
 });
+test('reordered JSONB keys after Save draft do not falsely trigger Unsaved changes',async({page})=>{
+ const depDraft={title:'Rename task',requirement:'Rename safely',acceptance_criteria:['HTTP 200'],out_of_scope:'',dependencies:'',constraints:'',questions:[],blocked_by:[{item_id:'dep-1',revision:2,reason:'Requires retrieval'}]};
+ const baseItem={id:'p3',revision:2,state:'sent_to_sdlc',draft:{...depDraft,blocked_by:[{reason:'Requires retrieval',item_id:'dep-1',revision:2}]},approved_revision:2,readiness:{ready:true,status:'Ready',reasons:[]}};
+ let current=baseItem;
+ await page.route('**/v1/**',(r:any)=>{
+  const p=new URL(r.request().url()).pathname,post=r.request().method()==='POST';
+  if(p==='/v1/backlog'&&!post)return r.fulfill({json:{items:[current],jobs:[],sessions:[],publish_capability:{status:'not_verified',message:''}}});
+  if(p==='/v1/backlog/p3/commands'&&post){
+   const b=r.request().postDataJSON();
+   if(b.action==='edit'){
+    // POST response uses Pydantic key order while subsequent GET mimics PostgreSQL JSONB key order
+    const postDraft={...b.draft,blocked_by:[{item_id:'dep-1',revision:2,reason:'Requires retrieval'}]};
+    const getDraft={...b.draft,blocked_by:[{reason:'Requires retrieval',item_id:'dep-1',revision:2}]};
+    current={...current,revision:3,state:'draft',approved_revision:null,draft:getDraft};
+    return r.fulfill({json:{...current,draft:postDraft}});
+   }
+  }
+  return r.fulfill({json:p.endsWith('/health')?{status:'ok'}:p.endsWith('/status')?{ready:true}:[]});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'Backlog',exact:true}).click();
+ await page.getByRole('button',{name:/Rename task · sent to sdlc · v2/}).click();
+ await page.getByRole('button',{name:'Save draft',exact:true}).click();
+ await expect(page.getByText(/Ticket revision 3 · draft/)).toBeVisible();
+ await expect(page.getByText('Unsaved changes: save before approval or handoff.')).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Submit for ticket approval',exact:true})).toBeEnabled();
+});
+test('backlog surfaces pending epics, status filter, and 1-click stale dependency pin update',async({page})=>{
+ let items=[
+  {id:'p3',revision:7,state:'sent_to_sdlc',approved_revision:7,delivery:{status:'merged',group:'completed',priority:'medium',sequence:30,blockers:[],revision:7},readiness:{ready:true,status:'Ready',reasons:[]},draft:{title:'[Pilot 03] Rename task',requirement:'Rename safely',acceptance_criteria:['HTTP 200'],out_of_scope:'',dependencies:'',constraints:'',questions:[],blocked_by:[]}},
+  {id:'p4',revision:2,state:'draft',approved_revision:null,readiness:{ready:false,status:'Needs attention',reasons:['Dependency revision changed or unavailable']},draft:{title:'[Pilot 04] Delete task',requirement:'Delete safely',acceptance_criteria:['HTTP 204'],out_of_scope:'',dependencies:'',constraints:'',questions:[],blocked_by:[{item_id:'p3',revision:2,reason:'Requires rename contract'}]}},
+ ];
+ const epicTicket=(key:string,title:string)=>({key,draft:{title,requirement:'Search tasks by title',acceptance_criteria:['HTTP 200'],out_of_scope:'',constraints:'',dependencies:'',questions:[],blocked_by:[]},priority:'high',sequence:10,size:'S',likely_files:[],blocked_by:[],duplicate_notes:''});
+ const epics=[{id:'e-pending',state:'ready_for_approval',revision:2,rounds:1,items:[],goal:{title:'Search tasks fast',outcome:'',success_criteria:[],out_of_scope:'',constraints:''},proposal:{tickets:[epicTicket('T1','Search endpoint'),epicTicket('T2','Filter tests')],questions:[],risks:[],rationale:''}}];
+ await page.route('**/v1/**',(r:any)=>{
+  const p=new URL(r.request().url()).pathname,post=r.request().method()==='POST';
+  if(p==='/v1/backlog'&&!post)return r.fulfill({json:{items,jobs:[],sessions:[],publish_capability:{status:'not_verified',message:''}}});
+  if(p==='/v1/epics'&&!post)return r.fulfill({json:{epics,queue:[]}});
+  if(p==='/v1/backlog/p4/commands'&&post){
+   const b=r.request().postDataJSON();
+   const updated={...items[1],revision:3,readiness:{ready:true,status:'Ready',reasons:[]},draft:b.draft};
+   items=[items[0],updated];
+   return r.fulfill({json:updated});
+  }
+  return r.fulfill({json:p.endsWith('/health')?{status:'ok'}:p.endsWith('/status')?{ready:true}:[]});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'Backlog',exact:true}).click();
+ const callout=page.getByRole('region',{name:'Pending epics awaiting tickets'});
+ await expect(callout).toContainText('Search tasks fast');
+ await expect(page.getByText('1 pending · 1 merged · 0 closed')).toBeVisible();
+ const list=page.getByRole('navigation',{name:'Backlog items'});
+ await page.getByLabel('Filter backlog by status').selectOption('pending');
+ await expect(list.getByRole('button',{name:/Pilot 04/})).toBeVisible();
+ await expect(list.getByRole('button',{name:/Pilot 03/})).toHaveCount(0);
+ await page.getByLabel('Filter backlog by status').selectOption('completed');
+ await expect(list.getByRole('button',{name:/Pilot 03/})).toBeVisible();
+ await expect(list.getByRole('button',{name:/Pilot 04/})).toHaveCount(0);
+ await page.getByLabel('Filter backlog by status').selectOption('all');
+ await list.getByRole('button',{name:/Pilot 04/}).click();
+ await page.getByText('Structured dependencies (confirmed merge required)').click();
+ await expect(page.getByText('Pinned v2 → current v7')).toBeVisible();
+ await page.getByRole('button',{name:'Update to v7',exact:true}).click();
+ await expect(page.getByText('Pinned v2 → current v7')).toHaveCount(0);
+ const req=page.waitForRequest(r=>r.url().endsWith('/v1/backlog/p4/commands'));
+ await page.getByRole('button',{name:'Save draft',exact:true}).click();
+ expect((await req).postDataJSON().draft.blocked_by[0].revision).toBe(7);
+ await callout.getByRole('button',{name:'Review & approve in Epics →'}).click();
+ await expect(page.getByRole('heading',{name:'Epic planning',exact:true})).toBeVisible();
+ await expect(page.getByText('ready for approval · revision 2',{exact:true})).toBeVisible();
+});

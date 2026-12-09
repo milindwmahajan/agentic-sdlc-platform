@@ -1,7 +1,7 @@
 import {test,expect} from './fixtures';
 const event=(state:string,sequence=1)=>({state,sequence,message:`Recorded ${state} activity`,timestamp:new Date().toISOString()});
 const run=(id:string,state:string,extra:Record<string,unknown>={})=>({id,title:`Ticket ${id}`,state,mode:'live',repository:'team/service',cycle:0,requirement:'Example requirement for testing',criteria:[],revision:1,generation:1,budget:10,spent:0,reserved:0,evidence:[],plan:null,candidate:null,events:[event(state)],...extra});
-async function open(page:any,state:{runs:any[];items:any[];fail?:boolean}){
+async function open(page:any,state:{runs:any[];items:any[];epics?:any[];epicDetails?:any[];fail?:boolean}){
  await page.addInitScript(()=>sessionStorage.setItem('sdlc.repository','team/service'));
  await page.route('**/v1/**',async(route:any)=>{
   const path=new URL(route.request().url()).pathname;
@@ -11,8 +11,9 @@ async function open(page:any,state:{runs:any[];items:any[];fail?:boolean}){
    current.state=body.action==='approve_plan'?'implementing':'reviewed';current.revision++;current.events.push(event(current.state,current.revision));return route.fulfill({json:{status:'applied'}});
   }
   if(path.endsWith('/handoff')&&route.request().method()==='POST')return route.fulfill({json:{id:'handoff-test'}});
+  if(path.endsWith('/retry')&&route.request().method()==='POST'){const queued=run('live-retry-2','queued',{mode:'live',revision:0});state.runs.unshift(queued);return route.fulfill({status:202,json:{id:'live-retry-2'}});}
   if(path==='/v1/runs'&&state.fail)return route.fulfill({status:503,json:{}});
-  const data=path==='/v1/board'?{runs:state.runs,items:state.items.map(i=>({repository:'team/service',...i}))}:path==='/v1/runs'?state.runs:path.startsWith('/v1/runs/')?state.runs.find(r=>r.id===path.split('/').at(-1)):path==='/v1/backlog'?{items:state.items,jobs:[],sessions:[],publish_capability:{}}:path==='/v1/health'?{status:'ok'}:path==='/v1/live/status'?{ready:true}:[];
+  const data=path==='/v1/board'?{runs:state.runs,items:state.items.map(i=>({repository:'team/service',...i})),epics:state.epics||[]}:path==='/v1/epics'?{epics:state.epicDetails||[],queue:[],plan_approval_mode:'manual'}:path==='/v1/runs'?state.runs:path.startsWith('/v1/runs/')?state.runs.find(r=>r.id===path.split('/').at(-1)):path==='/v1/backlog'?{items:state.items,jobs:[],sessions:[],publish_capability:{}}:path==='/v1/health'?{status:'ok'}:path==='/v1/live/status'?{ready:true}:[];
   await route.fulfill({json:data||{}});
  });
  await page.goto('/');await page.getByRole('button',{name:'Delivery Board',exact:true}).click();
@@ -88,6 +89,7 @@ test('published issues link once and edited revisions remain visible without wri
 test('column headers stay visible, empty stages can hide, and history closes with Escape',async({page})=>{
  const state={runs:Array.from({length:12},(_,i)=>run(`scroll-${i}`,'planning')),items:[]};
  await open(page,state);
+ await expect(page.locator('[data-run-id="scroll-11"]')).toBeVisible();
  const planning=page.getByRole('region',{name:'Planning',exact:true});
  const header=planning.getByRole('heading');
  const before=await planning.evaluate(el=>el.querySelector('h3')!.getBoundingClientRect().top-el.getBoundingClientRect().top);
@@ -113,13 +115,16 @@ test('column headers stay visible, empty stages can hide, and history closes wit
 
 test('board scopes repositories and exposes historical stopped attempts explicitly',async({page})=>{
  const old=event('needs_attention');old.timestamp='2020-01-01T00:00:00Z';
- const state={runs:[run('current','implementing'),run('other','implementing',{repository:'team/other'}),run('old','needs_attention',{events:[old]})],items:[]};
+ const earlier=event('needs_attention');earlier.timestamp=new Date(Date.now()-60000).toISOString();
+ const state={runs:[run('current','implementing',{backlog_item_id:'b1',approved_revision:3}),run('superseded-v2','needs_attention',{backlog_item_id:'b1',approved_revision:2,events:[earlier]}),run('other','implementing',{repository:'team/other'}),run('old','needs_attention',{events:[old]})],items:[]};
  await open(page,state);
  await expect(page.locator('[data-run-id="other"]')).toHaveCount(0);
  await expect(page.locator('[data-run-id="old"]')).toHaveCount(0);
- await expect(page.getByText(/1 historical stopped attempts hidden/)).toBeVisible();
+ await expect(page.locator('[data-run-id="superseded-v2"]')).toHaveCount(0);
+ await expect(page.getByText(/2 historical stopped attempts hidden/)).toBeVisible();
  await page.getByLabel('Hide superseded / older stopped attempts').uncheck();
  await expect(page.locator('[data-run-id="old"]')).toBeVisible();
+ await expect(page.locator('[data-run-id="superseded-v2"]')).toBeVisible();
  await page.getByLabel('Board repository').selectOption('all');
  await expect(page.locator('[data-run-id="other"]')).toBeVisible();
  await page.getByLabel('Board repository').selectOption('active');
@@ -155,4 +160,39 @@ test('inline backlog handoff requires paid acknowledgement and matching approved
  const request=page.waitForRequest(r=>r.url().endsWith('/handoff'));
  await start.click();expect((await request).postDataJSON().approved_revision).toBe(2);
  await expect(page.getByRole('heading',{name:'Delivery Board',exact:true})).toBeVisible();
+});
+test('pending epics surface on delivery board with Backlog guidance and Open in Epics navigation',async({page})=>{
+ const pendingEpic={id:'e-pending',title:'Search tasks fast',state:'ready_for_approval',revision:2,repository:'team/service',ticket_count:2,question_count:1};
+ const fullEpic={id:'e-pending',repository:'team/service',state:'ready_for_approval',revision:2,rounds:1,items:[],goal:{title:'Search tasks fast',outcome:'Find tasks quickly',success_criteria:['GET returns matches'],out_of_scope:'',constraints:''},proposal:{questions:[],tickets:[],risks:[],rationale:''}};
+ await open(page,{runs:[],items:[],epics:[pendingEpic],epicDetails:[fullEpic]});
+ const callout=page.getByRole('region',{name:'Pending epics'});
+ await expect(callout).toContainText('1 pending epic awaiting breakdown approval or ticket creation');
+ await expect(callout).toContainText('Search tasks fast');
+ await expect(callout).toContainText('2 drafted stories · 1 open questions');
+ await expect(page.getByRole('region',{name:'Backlog',exact:true})).toContainText('1 pending epic above — approve and create tickets in Epics & Queue to populate Backlog.');
+ await callout.getByRole('button',{name:'Open in Epics →'}).click();
+ await expect(page.getByRole('heading',{name:'Epic planning',exact:true})).toBeVisible();
+ await expect(page.getByText('ready for approval · revision 2',{exact:true})).toBeVisible();
+});
+test('stopped pre-PR live run supports confirmed retry attempt and links existing retries',async({page})=>{
+ const failed=run('live-failed','needs_attention',{mode:'live',revision:3,pr:null});
+ const retriedParent=run('live-old-parent','needs_attention',{mode:'live',revision:2,pr:null,recovery_run_id:'live-retry-target'});
+ const retryTarget=run('live-retry-target','implementing',{mode:'live',revision:1});
+ await open(page,{runs:[failed,retriedParent,retryTarget],items:[]});
+ await page.locator('[data-run-id="live-failed"]').click();
+ const retryBox=page.getByRole('region',{name:'Retry failed run'});
+ const btn=retryBox.getByRole('button',{name:'Retry attempt',exact:true});
+ await expect(btn).toBeDisabled();
+ await retryBox.getByRole('checkbox').check();
+ await expect(btn).toBeEnabled();
+ const req=page.waitForRequest(r=>r.url().endsWith('/v1/runs/live-failed/retry'));
+ await btn.click();
+ expect((await req).postDataJSON()).toEqual({expected_revision:3,confirmed:true});
+ await expect(page.getByRole('heading',{name:'Workflow runs',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Delivery Board',exact:true}).click();
+ await page.getByLabel('Hide superseded / older stopped attempts').uncheck();
+ await page.locator('[data-run-id="live-old-parent"]').click();
+ await page.getByRole('button',{name:'Open retry run →'}).click();
+ await expect(page.getByRole('heading',{name:'Workflow runs',exact:true})).toBeVisible();
+ await expect(page.getByText('Ticket live-retry-target')).toBeVisible();
 });

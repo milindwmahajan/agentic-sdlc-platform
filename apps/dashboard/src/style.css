@@ -360,6 +360,7 @@ fieldset:disabled .select-control select {cursor:not-allowed;opacity:.65;backgro
 
 /* Epic planning uses the shared action and theme tokens. */
 .epic-layout {display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:24px;margin-top:20px;}
+.epic-layout > nav {position:sticky;top:16px;align-self:start;max-height:calc(100vh - 32px);overflow-y:auto;}
 .epic-layout nav button {display:block;width:100%;text-align:left;margin-bottom:8px;overflow-wrap:anywhere;}
 .epic-layout nav small {display:block;color:var(--muted);margin-top:6px;}
 .epic-layout nav [aria-current=true] {border-color:var(--primary);background:var(--brand-soft);}
@@ -371,7 +372,7 @@ fieldset:disabled .select-control select {cursor:not-allowed;opacity:.65;backgro
 .epic-queue-item .actions {align-items:end;}
 .epic-queue-item label {max-width:200px;}
 .attention-text {color:var(--attention);}
-@media(max-width:800px){.epic-layout,.epic-queue-item {grid-template-columns:minmax(0,1fr);}.epic-layout nav {max-height:220px;overflow:auto;}}
+@media(max-width:800px){.epic-layout,.epic-queue-item {grid-template-columns:minmax(0,1fr);}.epic-layout > nav {position:static;max-height:220px;overflow:auto;}}
 
 /* Lifecycle navigation and governed product planning. */
 .journey-strip {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:0 0 24px;}
@@ -643,3 +644,47 @@ kbd {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;padd
   .board-card[data-tone]:hover:not(:disabled),
   .backlog-grid nav button.backlog-item[data-tone]:hover:not(:disabled) {transform:none;}
 }
+
+/* Epic sticky-note polish, clickable stepper, progress meter & interactive waves */
+.epic-step-btn {width:100%;text-align:left;border:0;background:transparent;padding:0;min-height:auto;color:inherit;font:inherit;font-weight:inherit;}
+.epic-step-btn:hover:not(:disabled) {background:transparent;text-decoration:underline;}
+.epic-progress {margin-top:16px;display:grid;gap:6px;}
+.epic-progress-bar {height:8px;border-radius:999px;background:var(--surface);border:1px solid var(--border);overflow:hidden;}
+.epic-progress-bar span {display:block;height:100%;background:var(--success-dot);transition:width .2s ease;}
+.epic-progress small {color:var(--muted);font-size:12px;font-weight:600;}
+.file-chips {display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px;}
+.file-chip {font-size:11px;padding:2px 7px;border-radius:6px;background:var(--surface);border:1px solid var(--border);color:var(--ink);}
+.epic-ticket[data-tone],
+.epic-risk[data-tone],
+.epic-queue-item[data-tone],
+.wave-ticket[data-tone] {
+  background:var(--note-bg);
+  border:1px solid var(--note-border);
+  border-left:4px solid var(--note-accent);
+  box-shadow:var(--note-shadow);
+  color:var(--ink);
+}
+.epic-queue-item[data-tone] {border-radius:10px;padding:16px;margin:10px 0;}
+.wave-ticket[role="button"] {display:block;width:100%;text-align:left;white-space:normal;min-height:auto;font-weight:400;cursor:pointer;transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease;}
+.wave-ticket[role="button"]:hover {background:var(--note-bg);border-color:var(--note-accent);transform:translateY(-2px);box-shadow:var(--note-shadow-hover);}
+.wave-ticket[role="button"]:focus-visible {outline:2px solid var(--primary);outline-offset:2px;}
+.wave-ticket.is-upstream {outline:2px solid var(--attention-dot);outline-offset:-1px;}
+.wave-ticket.is-downstream {outline:2px solid var(--primary);outline-offset:-1px;}
+@media (prefers-reduced-motion:reduce) {
+  .epic-progress-bar span,.wave-ticket[role="button"] {transition:none;}
+  .wave-ticket[role="button"]:hover {transform:none;}
+}
+.repository-workspace nav button {display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;}
+.repository-workspace nav button small {font-size:11px;font-weight:400;color:var(--muted);}
+.repository-workspace nav button[aria-current="true"] {border-color:var(--primary);background:var(--brand-soft);}
+.pending-epics-callout {border:1px solid var(--attention-border);background:var(--attention-soft);border-radius:10px;padding:12px 14px;margin:10px 0 14px;display:grid;gap:10px;}
+.pending-epics-header strong {color:var(--attention);display:block;}
+.pending-epics-header .helper {margin:4px 0 0;}
+.pending-epic-list {display:grid;gap:8px;}
+.pending-epic-row {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px;}
+.pending-epic-row div {display:grid;gap:2px;}
+.pending-epic-row span {font-size:12px;color:var(--muted);}
+.backlog-filters {display:grid;gap:8px;margin-bottom:8px;}
+.backlog-filters .select-control {width:100%;}
+.backlog-summary {margin:0;font-size:12px;}
+.dep-stale-row {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 8px;}

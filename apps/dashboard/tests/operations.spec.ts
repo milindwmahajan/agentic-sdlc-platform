@@ -15,6 +15,7 @@ for(const width of [1280,390]){
   await panel.getByText('Diagnostics & local checks',{exact:true}).click();
   await expect(panel.locator('code')).toBeVisible();
   await expect(panel).toContainText('unavailable');await expect(panel).toContainText('3.0 GiB free');
+  await expect(panel).toContainText('Free space low — run docker builder prune on the host to reclaim build cache.');
   await expect(panel.locator('.health-healthy')).toHaveCount(3);
   await expect(panel.locator('.health-critical')).toHaveCount(3);
   await expect(panel.locator('.health-caution')).toHaveCount(1);

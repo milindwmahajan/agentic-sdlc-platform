@@ -154,6 +154,11 @@ test('discover provider models, add custom models and endpoints, and mix provide
   expect(selection.planner).toBe('custom-anthropic-claude-opus-4-6');
   expect(selection.implementer).toBe('gemini-flash');
   expect(selection.code_review).toBe('custom-ollama-qwen2.5-coder:32b');
+  await expect(settings.locator('.role-fitness-hint')).toHaveCount(1);
+  await expect(settings.locator('.role-fitness-hint')).toContainText('Lightweight model selected for a coding or review role');
+  await settings.getByLabel('Provider for Analysis & planning',{exact:true}).selectOption('gemini');
+  await settings.getByLabel('Model for Analysis & planning',{exact:true}).selectOption('gemini-flash');
+  await expect(settings.locator('.role-fitness-hint')).toHaveCount(1);
 
   // Security invariants & desktop/mobile responsive layout checks
   await expect(page.locator('input[type="password"]')).toHaveCount(0);

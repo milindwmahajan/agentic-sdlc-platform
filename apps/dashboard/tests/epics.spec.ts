@@ -43,6 +43,7 @@ test('sample stays local, preserves proposal on create, and exposes dependency w
  await expect(page.getByLabel('Ticket T1 title',{exact:true})).toHaveValue('Retrieve a task by UUID');
  await expect(page.getByRole('button',{name:'Submit breakdown for approval',exact:true})).toBeDisabled();
  await page.getByRole('button',{name:'Save epic revision',exact:true}).click();
+ await expect(page.getByText(/Saved\. Ticket approval/)).toBeVisible();
  expect(calls.at(-1).proposal.tickets).toHaveLength(3);
  expect(calls.some((c:any)=>c.paid_acknowledged||c.action==='approve')).toBe(false);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -126,4 +127,140 @@ test('epic separates readable stories, dependencies and risks without opening ed
  await page.getByRole('navigation',{name:'Epic sections',exact:true}).getByRole('link',{name:'Dependencies',exact:true}).click();
  await expect(page.getByRole('region',{name:'Epic dependencies',exact:true})).toContainText('Wave 3');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('1-click goal save and generate, auto-load AI proposal, interactive waves and auto-plan queue copy',async({page})=>{
+ let planMode='auto_when_clear';
+ let pollCount=0;
+ let epics:any[]=[];
+ const generatedProposal={
+  questions:[],
+  rationale:'Split read and rename cleanly.',
+  tickets:[
+   {key:'T1',priority:'high',sequence:10,size:'S',likely_files:['src/api.py'],duplicate_notes:'None',blocked_by:[],draft:{title:'Read task',requirement:'Return single task JSON',acceptance_criteria:['GET returns HTTP 200'],out_of_scope:'',dependencies:'',constraints:'',questions:[],blocked_by:[]}},
+   {key:'T2',priority:'medium',sequence:20,size:'M',likely_files:['src/store.py'],duplicate_notes:'None',blocked_by:[{key:'T1',reason:'Uses read contract'}],draft:{title:'Rename task',requirement:'Validate title length',acceptance_criteria:['PATCH returns HTTP 200'],out_of_scope:'',dependencies:'',constraints:'',questions:[],blocked_by:[]}}
+  ],
+  risks:[{failure:'Concurrent rename race',mitigation:'Hold store lock',verification:'Run concurrency tests',owner:'Engineer',severity:'high',affects:['T2']}]
+ };
+ const queue=[
+  {id:'t1',title:'Read task',revision:1,priority:'high',sequence:10,status:'merged',group:'completed',blockers:[],schedule_revision:0},
+  {id:'t2',title:'Rename task',revision:1,priority:'medium',sequence:20,status:'ready_to_start',group:'ready',blockers:[],next_up:true,can_start:true,schedule_revision:0}
+ ];
+ await page.route('**/v1/**',async(r:any)=>{
+  const path=new URL(r.request().url()).pathname,post=r.request().method()==='POST';
+  const body=post?r.request().postDataJSON():null;
+  if(path==='/v1/epics'&&!post){
+   if(epics.length===1&&pollCount++>=1){
+    epics=[{...epics[0],revision:3,state:'draft',generated:true,operation:{id:'j1',status:'completed',message:'Proposal ready'},items:['t1','t2'],proposal:generatedProposal}];
+   }
+   return r.fulfill({json:{epics,queue,plan_approval_mode:planMode}});
+  }
+  if(path==='/v1/epics'&&post){epics=[{id:'e-auto',goal:body,proposal:{questions:[],tickets:[],risks:[],rationale:''},revision:1,state:'draft',rounds:0,items:[]}];return r.fulfill({status:201,json:epics[0]});}
+  if(path==='/v1/epics/e-auto/generate'){epics=[{...epics[0],revision:2,state:'drafting',generated:true,operation:{id:'j1',status:'pending',message:'Running'}}];return r.fulfill({status:202,json:{id:'j1'}});}
+  return r.fulfill({json:path.endsWith('/health')?{status:'ok'}:path.endsWith('/status')?{ready:true}:[]});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'Epics & Queue',exact:true}).click();
+ await page.getByLabel('Epic title',{exact:true}).fill('One click epic');
+ await page.getByLabel('Business outcome',{exact:true}).fill('Create goal and queue AI generation immediately.');
+ await page.getByLabel('Success criteria (one per line)',{exact:true}).fill('Tasks can be read and renamed');
+ await page.getByRole('checkbox',{name:/I authorize creating this epic and running one paid epic planning call/}).check();
+ await page.getByRole('button',{name:'Save Goal & Generate AI Proposal',exact:true}).click();
+ await page.getByRole('button',{name:'Refresh epics',exact:true}).click();
+ await expect(page.getByText('Latest AI proposal loaded.')).toBeVisible();
+ await expect(page.getByText('Size S',{exact:true})).toBeVisible();
+ await expect(page.locator('code.file-chip',{hasText:'src/api.py'})).toBeVisible();
+ await expect(page.getByText('Affects T2',{exact:true})).toBeVisible();
+ await expect(page.getByLabel('Epic delivery progress')).toContainText('1/2 stories merged');
+ await page.getByRole('button',{name:/T2 · Rename task/}).click();
+ await expect(page.getByLabel('Ticket T2 title',{exact:true})).toBeVisible();
+ await page.locator('#ticket-editor-T2').getByText('Edit ticket details',{exact:true}).click();
+ await expect(page.getByLabel('Ticket T2 size',{exact:true})).toBeVisible();
+ await page.getByRole('tab',{name:/Execution queue/}).click();
+ await expect(page.getByText(/Clear plans \(0 blocking questions\) auto-approve/)).toBeVisible();
+});
+
+test('1-click partial failure keeps epic selected and failed AI jobs surface error cleanly',async({page})=>{
+ let epics:any[]=[];
+ let nextPollFailed=false;
+ await page.route('**/v1/**',async(r:any)=>{
+  const path=new URL(r.request().url()).pathname,post=r.request().method()==='POST';
+  const body=post?r.request().postDataJSON():null;
+  if(path==='/v1/epics'&&!post){
+   if(nextPollFailed&&epics.length===1){
+    epics=[{...epics[0],revision:3,state:'draft',generated:true,operation:{id:'j-fail',status:'failed',message:'Model timeout'},last_error:'Model timeout'}];
+   }
+   return r.fulfill({json:{epics,queue:[],plan_approval_mode:'manual'}});
+  }
+  if(path==='/v1/epics'&&post){
+   epics=[{id:'e-partial',goal:body,proposal:{questions:[],tickets:[],risks:[],rationale:''},revision:1,state:'draft',rounds:0,items:[]}];
+   return r.fulfill({status:201,json:epics[0]});
+  }
+  if(path==='/v1/epics/e-partial/generate'){
+   return r.fulfill({status:503,json:{detail:'Planner unavailable'}});
+  }
+  if(path==='/v1/epics/e-partial/commands'&&body?.action==='edit'){
+   // Server returns rev 2 while epics[] list still holds stale rev 1 on purpose
+   return r.fulfill({json:{...epics[0],goal:body.goal,proposal:body.proposal,revision:2,state:'draft'}});
+  }
+  return r.fulfill({json:path.endsWith('/health')?{status:'ok'}:path.endsWith('/status')?{ready:true}:[]});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'Epics & Queue',exact:true}).click();
+ await page.getByRole('button',{name:'Load sample epic (no cost)',exact:true}).click();
+ await expect(page.locator('.epic-ticket .badge',{hasText:'Size S'}).first()).toBeVisible();
+ await expect(page.locator('code.file-chip',{hasText:'src/task_tracker/api.py'}).first()).toBeVisible();
+ await expect(page.getByText('Affects T2, T3',{exact:true})).toBeVisible();
+ await page.getByRole('checkbox',{name:/I authorize creating this epic and running one paid epic planning call/}).check();
+ await page.getByRole('button',{name:'Save Goal & Generate AI Proposal',exact:true}).click();
+ await expect(page.getByRole('alert')).toContainText('Planner unavailable');
+ await expect(page.getByRole('button',{name:'Save epic revision',exact:true})).toBeVisible();
+ await expect(page.getByText('draft · revision 1',{exact:true})).toBeVisible();
+
+ // Saving revision bumps to rev 2; stale list poll (rev 1) must not revert or show stale banner
+ await page.getByRole('button',{name:'Save epic revision',exact:true}).click();
+ await expect(page.getByText('draft · revision 2',{exact:true})).toBeVisible();
+ await expect(page.getByText('A newer revision is available.')).toHaveCount(0);
+
+ // Failed AI job poll (rev 3) auto-loads the error without a misleading success message
+ nextPollFailed=true;
+ await page.getByRole('button',{name:'Refresh epics',exact:true}).click();
+ await expect(page.getByRole('alert')).toContainText('Model timeout');
+ await expect(page.getByText('Latest AI proposal loaded.')).toHaveCount(0);
+});
+test('execution queue highlights completed backlog and pending epics',async({page})=>{
+ const pendingEpic={id:'e-pending',goal:{title:'Search tasks fast',outcome:'Find tasks quickly',success_criteria:['GET matches'],out_of_scope:'',constraints:''},proposal:{questions:[],tickets:[{key:'T1',draft:{title:'Search endpoint',requirement:'Search tasks',acceptance_criteria:['HTTP 200'],out_of_scope:'',constraints:'',dependencies:'',questions:[],blocked_by:[]},priority:'high',sequence:10,size:'S',likely_files:[],blocked_by:[],duplicate_notes:''}],risks:[],rationale:''},revision:2,state:'ready_for_approval',rounds:1,items:[]};
+ const mergedQueueItem={id:'q1',title:'[Pilot 01] List tasks',status:'merged',group:'completed',revision:2,schedule_revision:1,priority:'high',sequence:10,blockers:[]};
+ await page.route('**/v1/**',(r:any)=>{
+  const path=new URL(r.request().url()).pathname;
+  if(path==='/v1/epics')return r.fulfill({json:{epics:[pendingEpic],queue:[mergedQueueItem],plan_approval_mode:'manual'}});
+  return r.fulfill({json:path.endsWith('/health')?{status:'ok'}:path.endsWith('/status')?{ready:true}:[]});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'Epics & Queue',exact:true}).click();
+ await page.getByRole('tab',{name:'Execution queue (1)',exact:true}).click();
+ const queue=page.getByRole('region',{name:'Execution queue'});
+ await expect(queue.getByRole('status')).toContainText('All 1 queued ticket is merged or completed.');
+ const pendingSection=queue.getByRole('region',{name:'Pending epics awaiting ticket creation'});
+ await expect(pendingSection).toContainText('Search tasks fast');
+ await pendingSection.getByRole('button',{name:'Open epic to approve & create tickets →'}).click();
+ await expect(page.getByRole('tab',{name:'Epic planning'})).toHaveAttribute('aria-selected','true');
+ await expect(page.getByText('ready for approval · revision 2',{exact:true})).toBeVisible();
+});
+test('epic section jump links preserve #epics hash and primary CTA follows gate state',async({page})=>{
+ const epic={id:'e-nav',goal:{title:'Search UI',outcome:'Polish navigation and CTA emphasis',success_criteria:['Hash stays #epics'],out_of_scope:'',constraints:''},proposal:{questions:[],tickets:[{key:'T1',draft:{title:'Sticky rail',requirement:'Keep epic list sticky',acceptance_criteria:['Scroll stays clean'],out_of_scope:'',constraints:'',dependencies:'',questions:[],blocked_by:[]},priority:'medium',sequence:10,size:'S',likely_files:[],blocked_by:[],duplicate_notes:''}],risks:[],rationale:''},revision:1,state:'draft',rounds:0,items:[]};
+ await page.route('**/v1/**',(r:any)=>{
+  const path=new URL(r.request().url()).pathname;
+  if(path==='/v1/epics')return r.fulfill({json:{epics:[epic],queue:[],plan_approval_mode:'manual'}});
+  return r.fulfill({json:path.endsWith('/health')?{status:'ok'}:path.endsWith('/status')?{ready:true}:[]});
+ });
+ await page.goto('/#epics');
+ await page.getByRole('button',{name:/Search UI/}).click();
+ await expect(page.getByText('draft · revision 1',{exact:true})).toBeVisible();
+ await page.getByRole('navigation',{name:'Epic sections'}).getByRole('link',{name:'Review & approval'}).click();
+ await expect.poll(()=>new URL(page.url()).hash).toBe('#epics');
+ const saveBtn=page.getByRole('button',{name:'Save epic revision',exact:true});
+ const submitBtn=page.getByRole('button',{name:'Submit breakdown for approval',exact:true});
+ await expect(saveBtn).not.toHaveClass(/primary/);
+ await expect(submitBtn).toHaveClass(/primary/);
+ await page.getByLabel('Epic title').fill('Search UI updated');
+ await expect(saveBtn).toHaveClass(/primary/);
+ await expect(submitBtn).not.toHaveClass(/primary/);
 });

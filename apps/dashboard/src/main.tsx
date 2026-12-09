@@ -17,6 +17,7 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import {TicketIntake} from "./TicketIntake";
 import {PRLifecycle, type PRStatus} from "./PRLifecycle";
+import {RunRetry} from "./RunRetry";
 import {Backlog} from "./Backlog";
 import { MergeSettings } from "./MergeSettings";
 import { PlanReview } from "./PlanReview";
@@ -140,6 +141,7 @@ function App() {
     return WORKSPACES.includes(hash) ? hash : "runs";
   };
   const [boardTicket,setBoardTicket]=useState<string|null>(null);
+  const [focusEpicId,setFocusEpicId]=useState<string|null>(null);
   const [workspace, setWorkspace] = useState<Workspace>(workspaceFromHash);
   const showModels = workspace === "models", showMerge = workspace === "merge";
   const showTickets = workspace === "tickets", showBacklog = workspace === "backlog", showOperations = workspace === "health";
@@ -185,6 +187,7 @@ function App() {
   }, []);
   function navigate(next: Workspace) {
     if (next !== "backlog") setBoardTicket(null);
+    if (next !== "epics") setFocusEpicId(null);
     setWorkspace(next);
     setShowForm(false);
     setConfirmCancel(false);
@@ -192,6 +195,10 @@ function App() {
     if (window.location.hash !== targetHash) {
       window.history.pushState(null, "", targetHash || `${window.location.pathname}${window.location.search}`);
     }
+  }
+  function openEpic(id?: string) {
+    setFocusEpicId(id ?? null);
+    navigate("epics");
   }
   const workspaceTitle = {epics:"Epics & Queue",analytics:"Analytics",board:"Delivery Board", runs:"Workflow runs", backlog:"Product backlog", tickets:"Ticket intake", repositories:"Repositories", models:"Model configuration", merge:"Merge configuration", health:"System health"}[workspace];
   const workspaceSubtitle: Record<Workspace, string> = {
@@ -208,6 +215,7 @@ function App() {
   };
   const [mergeMode,setMergeMode]=useState("repository_default");
   const [planApprovalMode,setPlanApprovalMode]=useState("repository_default");
+  const [manageRepoSlug,setManageRepoSlug]=useState<string|undefined>(undefined);
   const [catalog, setCatalog] = useState<ModelCatalog|null>(null);
   const [profileSelection, setProfileSelection] = useState<Record<string,string>>({});
   const [runSelection, setRunSelection] = useState<Record<string,string>>({});
@@ -454,7 +462,7 @@ function App() {
           <button className={"nav " + (workspace === "runs" ? "active" : "")} aria-current={workspace === "runs" ? "page" : undefined} onClick={()=>navigate("runs")}><Icon name="workflow" />Workflow runs {awaitingHumanCount > 0 && <span className="nav-attention" title={`${awaitingHumanCount} awaiting human decision`}>{awaitingHumanCount}</span>}<span>{runs.length}</span></button>
           <button className={"nav " + (workspace === "analytics" ? "active" : "")} aria-current={workspace === "analytics" ? "page" : undefined} onClick={()=>navigate("analytics")}><Icon name="analytics" />Analytics</button>
           <span className="nav-group">PLATFORM &amp; GOVERNANCE</span>
-          <button className={"nav " + (workspace === "repositories" ? "active" : "")} aria-current={workspace === "repositories" ? "page" : undefined} onClick={()=>navigate("repositories")}><Icon name="repository" />Repositories</button>
+          <button className={"nav " + (workspace === "repositories" ? "active" : "")} aria-current={workspace === "repositories" ? "page" : undefined} onClick={()=>{setManageRepoSlug(undefined);navigate("repositories");}}><Icon name="repository" />Repositories</button>
           <button className={"nav " + (showModels ? "active" : "")} aria-current={showModels ? "page" : undefined} onClick={()=>{navigate("models");void loadModels();}}><Icon name="models" />Model configuration</button>
           <button className={"nav " + (showMerge ? "active" : "")} aria-current={showMerge ? "page" : undefined} onClick={()=>navigate("merge")}><Icon name="merge" />Merge configuration</button>
           <button className={"nav " + (showOperations ? "active" : "")} aria-current={showOperations ? "page" : undefined} onClick={()=>navigate("health")}><Icon name="health" />System health <span className={"dot " + connectionColor} /></button>
@@ -488,7 +496,7 @@ function App() {
             <span>{sidebarOpen ? "Hide menu" : "Show menu"}</span>
           </button>
           <span className="location">Workspace <span className="breadcrumb">/</span> {workspaceTitle}</span>
-          <Repositories mode="compact" onManage={()=>navigate("repositories")} />
+          <Repositories mode="compact" onManage={()=>{setManageRepoSlug(selectedRepository());navigate("repositories");}} />
           <button type="button" className="connection" title={`${liveStatus.reason} — Open System health`} onClick={()=>navigate("health")}><span className={"dot " + connectionColor} />{online ? (liveStatus.ready ? "Live runner ready" : "Services connected") : connectionLabel}</button>
           <button className="theme-toggle" aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"} onClick={()=>setTheme(theme === "light" ? "dark" : "light")}><Icon name={theme === "light" ? "moon" : "sun"} />{theme === "light" ? "Dark" : "Light"}</button>
         </div>
@@ -530,8 +538,8 @@ function App() {
           </div>
         )}
         {workspace === "analytics" && <Analytics/>}
-        {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
-        {workspace === "repositories" && <Repositories mode="workspace" />}
+        {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
+        {workspace === "repositories" && <Repositories mode="workspace" initialSlug={manageRepoSlug} />}
         {showMerge && <MergeSettings request={api}/> }
         {showModels && <section className="panel model-profile" aria-label="Model configuration">
           <div className="section-title"><h2>Default model profile</h2><button disabled={busy||modelLoading} onClick={()=>void loadModels()}>Reload profile</button></div>
@@ -544,8 +552,8 @@ function App() {
           {catalog && <ModelProviders catalog={catalog} disabled={busy} onRefresh={() => loadModels()} onMessage={setModelMessage} />}
         </section>}
         {showOperations && <SystemHealth/>}
-        {workspace === "epics" && <Epics onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}}/>}
-        {showBacklog && <Backlog initialItemId={boardTicket} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}}/>}
+        {workspace === "epics" && <Epics initialEpicId={focusEpicId} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}}/>}
+        {showBacklog && <Backlog initialItemId={boardTicket} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onEpics={openEpic}/>}
         {showTickets && <TicketIntake onStarted={()=>{}} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}}/>}
         {showForm && (
           <form className="panel form" onSubmit={create}>
@@ -780,6 +788,7 @@ function App() {
                   </div>
                   {isLive && run.discussion_enabled && <p className="helper">Discussion calls: {run.discussion_spent ?? 0}/{run.discussion_budget}. Completed or reserved calls: {run.spent + run.reserved + (run.discussion_spent ?? 0)}.</p>}
                   {isLive && terminal && run.reserved > 0 && <p className="warning">{run.reserved} call outcome(s) remain unconfirmed. The run has stopped; this does not mean a call is still running. Provider usage may have been incurred. Check diagnostic details before starting another paid run.</p>}
+                  <RunRetry key={run.id} run={run} online={online} busy={busy} onOpenRun={(id) => { setSelected(id); setRun(null); }} />
                   <div className="budget"><span>{isLive ? "Execution call limit (discussion tracked separately)" : "Simulation budget"} <b>{Math.max(0, run.budget - run.spent - run.reserved)} {isLive ? "calls" : "units"} available</b></span><meter min={0} max={run.budget} value={run.spent + run.reserved} aria-label={isLive ? "Spent and reserved execution calls" : "Spent and reserved simulation budget"} /></div>
                   {run.workflow_status &&
                     run.workflow_status !== "running" &&
