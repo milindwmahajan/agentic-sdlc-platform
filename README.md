@@ -10,13 +10,13 @@ Automatic planning requires explicit intake opt-in, the configured label, and de
 
 ## Why SDLC Studio?
 
-- **Governed Epics & Queue**: Turn product goals into dependency-ordered stories, run pre-mortem risk reviews, and schedule execution waves without spending tokens until explicitly authorized.
+- **Grounded Epic AI Architect & Queue**: Turn product goals into repository-grounded, dependency-ordered stories (`size`, `likely_files`, open-issue deduping) with pre-mortem risks that propagate into downstream implementation prompts, offline `epic_architect` evals, and execution waves without spending tokens until explicitly authorized.
 - **Backlog & GitHub Ticket Intake**: Clarify and approve individual tickets with deterministic readiness gates before handing off to SDLC or publishing to GitHub Issues.
-- **Plan Discussion & Configurable Approval Gates**: Review generated implementation plans, ask questions, inspect revisions, and approve exact plan digests before code generation starts—defaulting to `manual` approval with an opt-in `auto_when_clear` policy when the planner raises zero blocking questions.
+- **Plan Discussion, Self-Repair & 1-Click Retry**: Review generated implementation plans, ask questions, and approve exact plan digests before code generation starts (`manual` default, opt-in `auto_when_clear` when zero blocking questions); bounded `live_repair` handles failing sandbox checks and 1 bounded non-security `code_review` repair cycle before failing closed, with 1-click pre-PR retry preserving approved ticket revisions.
 - **Isolated Multi-Stack Sandboxes**: Run candidate tests and linters in non-root Docker containers with no network, no credentials, and no Docker socket access across Python, Node/TypeScript, `.NET 8/9`, `Java 21 + Maven`, and `Angular` (with monorepo `workspace_root` scoping).
-- **Multi-Provider Model Control**: Configure OpenAI, Anthropic (Claude), Google Gemini, or OpenAI-compatible endpoints (Ollama, OpenRouter, vLLM, Groq) per agent role; discover/register custom models in **Model configuration** and add or update keys anytime with `uv run python scripts/configure_models.py` without restarting containers or exposing keys to the browser or API.
-- **Observability, Evals & Quality Gates**: Evaluates prompts through a deterministic offline eval harness (`scripts/run_evals.py`), emits scrubbed LangSmith hierarchical traces + outcome feedback signals ([observability guide](docs/langsmith-observability-and-evals.md), [eval roadmap](docs/eval-roadmap.md)), enforces 100% Python statement coverage (`--cov-fail-under=100`), Playwright desktop/mobile + WCAG AA contrast tests, and automated secret auditing (`scripts/audit_secrets.py`).
-- **Live Delivery Board, Analytics & Quick Switcher**: Track runs from backlog to manual PR merge with color-coded semantic sticky-note cards, inspect cycle time / verification rates / token telemetry, and jump anywhere with `Cmd/Ctrl + K`.
+- **Multi-Provider Model Control**: Configure OpenAI, Anthropic (Claude), Google Gemini (with native `responseSchema` enforcement), or OpenAI-compatible endpoints (Ollama, OpenRouter, vLLM, Groq) per agent role with role-fitness guidance; discover/register custom models in **Model configuration** and update keys anytime via `uv run python scripts/configure_models.py` without restarting containers or exposing keys to the browser or API.
+- **Observability, Evals & Quality Gates**: Evaluates prompts through deterministic offline eval suites (`security_review`, `code_review`, `planner_quality`, `epic_architect` via `scripts/run_evals.py`), emits scrubbed LangSmith hierarchical traces + outcome feedback signals ([observability guide](docs/langsmith-observability-and-evals.md), [eval roadmap](docs/eval-roadmap.md)), enforces 100% Python statement coverage (`--cov-fail-under=100`), Playwright desktop/mobile + WCAG AA contrast tests, and automated secret auditing (`scripts/audit_secrets.py`).
+- **Live Delivery Board, Analytics & Quick Switcher**: Track runs (and pending epics) from backlog to manual PR merge with color-coded semantic sticky-note cards, inspect cycle time / verification rates / token telemetry, and jump anywhere with `Cmd/Ctrl + K`.
 
 ## 3-Step Local Quickstart (Free Simulation Mode)
 
@@ -89,10 +89,7 @@ for metric definitions and safety boundaries.
 
 ### Epic planning and execution queue
 
-**Epics & Queue** supports product goals → clarification → editable ticket/dependency proposals →
-pre-mortem review → revision-bound human approval → idempotent approved-ticket creation.
-Manual authoring is free; AI drafting uses the configured planning model only after explicit acknowledgement.
-A dependency-aware priority queue explains which tickets can start. No automatic paid execution is added.
+**Epics & Queue** supports one-step goal creation & grounded AI planning → clarification → editable ticket/size/`likely_files`/dependency proposals → pre-mortem risk review → revision-bound human approval → idempotent approved-ticket creation (with downstream `epic_risks` propagation into live implementation context). Manual authoring is free; AI drafting uses the configured planning model only after explicit acknowledgement, and pending unmaterialized epics also surface directly in the Execution queue and Delivery Board.
 See [the product workflow](docs/product-workflow.md#product-goals-epics-and-dependency-aware-execution).
 
 Start with **Load sample epic (no cost)** to explore a local three-ticket breakdown and execution waves.

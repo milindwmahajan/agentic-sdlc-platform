@@ -66,8 +66,7 @@ GitHub trees; this is not a mutable local working-directory index. Planning and 
 baseline context. Workspace edits are explicitly labelled with their own digest; sealed-candidate reviews
 index the new candidate SHA and always include all changed files. Old workflow histories retain their
 original context behavior. Full file snapshots still feed verification; retrieval reduces model payloads,
-not test coverage. Current source limits remain 150 tree entries and 240 KB selected source. A prompt that
-cannot include its required changed files within 100,000 characters fails closed; split the ticket.
+not test coverage. Current source limits enforce `512 KB` per selected file, `5 MB` workspace size (`MAX_REPO_BYTES`), and `240 KB` per-PR candidate diff bytes (`MAX_CHANGE_BYTES`). Within `retrieval.py`, mandatory changed files and build manifests pack first into a `220,000`-character prompt budget (`MAX_CONTEXT_CHARS`), followed by ranked vector hits that fit; if mandatory changed files alone exceed `220,000` characters, retrieval fails closed so oversized work is split into smaller tickets.
 
 An optional OpenAI embedding reranker uses `text-embedding-3-small` with 128 dimensions. It reranks the
 locally retrieved candidates, not the whole repository. Set `SDLC_PAID_EMBEDDINGS=1` deliberately to enable
@@ -86,7 +85,7 @@ structured pytest/Ruff presets. Protected paths, manifests and existing regressi
 Provider keys added via `scripts/configure_models.py` are written to `.secrets/providers/providers.env` (`chmod 0600`) and mounted read-only only into `live-worker` via `SDLC_PROVIDERS_ENV_FILE`, enabling zero-restart key updates without widening `api` or browser access. Model discovery and opt-in JSON compatibility checks execute inside `live-worker` via `ModelProbeWorkflow` while custom OpenAI-compatible endpoints enforce `https://` for remote hosts (loopback HTTP only for local hosts) and pre-request DNS resolution validation in `url_policy.py` to block private, link-local, metadata, and internal service addresses.
 
 Verification includes lint/format, unit/acceptance tests and current-main regression tests; fresh independent
-code and security reviews bind to the candidate SHA. PR reconciliation observes clean/behind/conflicted/
+code and security reviews bind to the candidate SHA. When sandbox tests pass and `security_review` passes but `code_review` reports non-security findings (with remaining budget under the 10-call / 3-cycle ceiling), `LiveWorkflow` allows one bounded `live_repair` attempt followed by re-sealing, full sandbox re-verification, and fresh parallel code and security reviews before failing closed if findings remain. Stopped pre-PR live runs (`needs_attention`, `expired`, `cancelled`) also support explicit 1-click retry (`POST /v1/runs/{run_id}/retry`) using current model settings while preserving the approved ticket revision and dependency gates. PR reconciliation observes clean/behind/conflicted/
 merged/closed states. Explicit recovery creates a fresh reviewed run against latest main. Expected-head
 Git leases refuse external branch changes. The final merge remains a human action in GitHub. Legacy guarded
 auto-merge code exists, but registered repository workflows force manual merge; it is not an enabled guarantee.
@@ -238,11 +237,7 @@ source of workflow truth or production deployment telemetry. No charting depende
 ## Epic planning and dependency governance
 
 The `/v1/epics` API stores `epics` and immutable approved `epic_versions` in PostgreSQL (schema 13).
-AI requests reuse the durable `backlog_jobs` worker, with a separate epic-planning prompt/schema, frozen
-repository profile, bounded clarification rounds and request deduplication. Planning includes proposed
-pre-mortem risks; human review, not model output, authorizes materialization. One transaction creates
-approved backlog items with `epic_id`, `epic_revision` and revision-bound dependency edges. The existing
-backlog handoff then enters Temporal and stops for implementation-plan approval as before.
+AI requests reuse the durable `backlog_jobs` worker, with an upgraded repository-grounded epic-planning prompt/schema (repository tree, scoped source excerpts, open GitHub issues, ticket `size`, `likely_files`, and risk-to-ticket `affects` links), frozen repository profile, bounded clarification rounds and request deduplication. One-step `Create & generate` flows create a draft epic and enqueue planning atomically after paid consent. Planning includes proposed pre-mortem risks; human review, not model output, authorizes materialization. One transaction creates approved backlog items with `epic_id`, `epic_revision`, `epic_risks` (which propagate into downstream `live_prepare` context), and revision-bound dependency edges. Pending unmaterialized epics also surface in `/v1/board` and Execution queue banners. The existing backlog handoff then enters Temporal and stops for implementation-plan approval (or follows `auto_when_clear` policy for zero-question plans).
 
 Dependency validation is deterministic, repository-scoped and cycle-checked. Direct handoff, publication,
 normalized intake and fresh-ticket execution checks fail closed for unmet prerequisites. A persistent
@@ -275,14 +270,14 @@ without adding LangChain or LangGraph orchestration dependencies. Tracing is opt
 default (`LANGSMITH_TRACING=false`). Only the privileged `live-worker` holds `LANGSMITH_API_KEY`; the
 API, dashboard and offline verification sandboxes never receive it.
 
-Root trace UUIDs and feedback IDs derive deterministically via `uuid5` from `run_id` inside activity
-and persistence boundaries, preserving Temporal workflow replay compatibility. Trace links persist in
-PostgreSQL `run_traces` (schema 14) and overlay onto run reads. `SDLC_TRACE_MODE` supports `scrubbed`
+Root trace UUIDs derive deterministically via SHA-256 RFC 9562 UUIDv7 encoding (`root_run_id`) and feedback IDs derive via `uuid5` from `run_id` inside activity
+and persistence boundaries, preserving Temporal workflow replay compatibility. Root traces are registered at the entry of `@guarded` `live_prepare` before child spans open, and trace links plus `dotted_order` persist in
+PostgreSQL `run_traces` (schema 16) so multi-attempt or cross-worker activity spans attach cleanly under the original root trace. Structured model calls pass OpenAPI 3.0 `responseSchema` natively on Gemini alongside `pydantic` normalization guardrails. `SDLC_TRACE_MODE` supports `scrubbed`
 (recursive key/secret redaction and 64 KB field caps), `metadata_only` (strips prompts, source files
 and outputs, retaining role, model, token usage, latency and status) and `off`. Telemetry failures
 emit an allowlisted `langsmith_trace_failed` diagnostic event and never block runs or trigger paid retries.
 
-Prompt instructions live in the versioned registry `live/prompts.py` with SHA-256 digests and optional
+Prompt instructions live in the versioned registry `live/prompts.py` (`python-v26-commit-context` / `epic_architect` `v2`) with SHA-256 digests and optional
 explicit CLI sync to LangSmith Prompt Hub. Offline seeded-defect and planner benchmarks in `sdlc_platform.evals`
-(`scripts/run_evals.py`) support zero-cost `--mode dry-run` verification and `--mode live` cross-model
+(`scripts/run_evals.py`, covering `security_review`, `code_review`, `planner_quality`, and `epic_architect`) support zero-cost `--mode dry-run` verification and `--mode live` cross-model
 experiments via `langsmith.evaluation.evaluate()`. See [LangSmith observability and evals](docs/langsmith-observability-and-evals.md).
