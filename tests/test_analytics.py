@@ -225,3 +225,117 @@ def test_postgres_active_all_scoping_and_readiness(monkeypatch):
             c.execute("DELETE FROM pr_recoveries WHERE run_id='analytics-test-recovery'")
             c.execute("DELETE FROM run_snapshots WHERE id LIKE 'analytics-test-%'")
             c.execute("DELETE FROM epics WHERE id LIKE 'analytics-test-%'")
+
+
+def test_v2_analytics_taxonomy_economics_scorecard_trends_and_ledger():
+    assert analytics._percentile([], 0.9) is None
+    assert analytics._estimate_cost_usd("unknown-local", 100, 50, 150) is None
+    assert analytics._estimate_cost_usd("gpt-5.4", 0, 0, 1000) == 0.0056
+    assert analytics._estimate_cost_usd("gpt-5.4", 0, 0, 0) is None
+
+    merged_run = {
+        **sample(),
+        "id": "r-merged",
+        "backlog_item_id": "item-a",
+        "title": "Add search",
+        "events": [
+            {"state": "planning", "timestamp": "2026-12-01T00:00:00Z"},
+            {"state": "awaiting_plan_approval", "timestamp": "2026-12-01T00:01:00Z"},
+            {"state": "implementing", "timestamp": "2026-12-01T00:02:00Z"},
+            {"state": "verifying", "timestamp": "2026-12-01T00:05:00Z"},
+            {"state": "pr_opened", "timestamp": "2026-12-01T00:06:00Z"},
+        ],
+        "pr": {"number": 9, "url": "https://github.com/a/b/pull/9"},
+        "pr_lifecycle": {"merged_at": "2026-12-01T00:16:00Z"},
+        "model_usage": [
+            {
+                "role": "implementer",
+                "provider": "anthropic",
+                "model": "claude-sonnet-4-6",
+                "usage": {"input_tokens": 1000, "output_tokens": 500, "total_tokens": 1500},
+            }
+        ],
+    }
+    in_progress_run = {
+        "id": "r-active",
+        "backlog_item_id": "item-b",
+        "mode": "live",
+        "state": "implementing",
+        "title": "Active ticket",
+        "events": [{"state": "planning", "timestamp": "2026-12-02T01:00:00Z"}],
+        "model_usage": [
+            {
+                "role": "planner",
+                "provider": "gemini",
+                "model": "gemini-2.5-flash",
+                "usage": {"total_tokens": 2000},
+            }
+        ],
+    }
+    stop_cases = [
+        ("s-cancel", "cancelled", "Cancelled by user", [], []),
+        ("s-closed", "pr_closed_unmerged", "Closed PR", [], []),
+        (
+            "s-sec",
+            "needs_attention",
+            "Security blocked",
+            [{"kind": "security_review", "status": "failed"}],
+            [],
+        ),
+        ("s-rev", "needs_attention", "Independent review blocked", [], []),
+        ("s-test", "needs_attention", "Tests failed", [{"kind": "unit_tests", "status": "failed"}], []),
+        ("s-lint", "needs_attention", "Ruff failed", [], [{"code": "B006"}]),
+        ("s-503", "needs_attention", "Model request failed (HTTP 503)", [], []),
+        ("s-schema", "needs_attention", "Response schema rejected", [], []),
+        ("s-size", "needs_attention", "Candidate exceeds workspace size limit", [], []),
+        ("s-other", "needs_attention", "Unexpected blocker", [], []),
+    ]
+    failed_runs = [
+        {
+            "id": rid,
+            "backlog_item_id": "item-a" if rid == "s-other" else None,
+            "mode": "live",
+            "state": state,
+            "title": "Add search" if rid == "s-other" else f"Fail {rid}",
+            "events": [{"state": "planning", "message": msg, "timestamp": "2026-11-30T00:00:00Z"}],
+            "evidence": ev,
+            "verification_failures": vf,
+            "model_usage": [
+                {
+                    "role": "planner",
+                    "provider": "openai",
+                    "model": "gpt-4.1",
+                    "usage": {"input_tokens": 400, "output_tokens": 100, "total_tokens": 500},
+                }
+            ],
+        }
+        for rid, state, msg, ev, vf in stop_cases
+    ]
+    out = analytics.summarize([*failed_runs, merged_run, in_progress_run], [], mode="live", now=NOW)
+    assert out["summary"]["prs_merged"] == 1
+    assert out["summary"]["attempts_per_merged_pr"] == 12.0
+    stages = {s["key"]: s for s in out["stage_durations"]}
+    assert stages["agent_build"]["median_seconds"] == 240.0
+    assert stages["human_pr_wait"]["p90_seconds"] == 600.0
+    codes = {f["code"] for f in out["failure_taxonomy"]}
+    assert codes == {
+        "cancelled_or_expired",
+        "pr_closed_unmerged",
+        "security_review_block",
+        "code_review_block",
+        "sandbox_test_failure",
+        "lint_failure",
+        "provider_transport_error",
+        "model_schema_or_policy",
+        "policy_or_resource_gate",
+        "other_failure",
+    }
+    econ = out["token_economics"]
+    assert econ["productive_tokens"] == 1500
+    assert econ["in_progress_tokens"] == 2000
+    assert econ["failed_or_abandoned_tokens"] == 5000
+    assert econ["estimated_total_cost_usd"] is not None
+    assert len(out["model_scorecard"]) == 3
+    assert [d["date"] for d in out["daily_trends"]] == ["2026-11-30", "2026-12-01", "2026-12-02"]
+    top_ledger = next(row for row in out["delivery_ledger"] if row["latest_run_id"] == "r-merged")
+    assert top_ledger["attempts"] == 2 and top_ledger["merged"] is True and top_ledger["pr_number"] == 9
