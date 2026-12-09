@@ -89,11 +89,13 @@ def scoped_operation(request):
             from ..repositories.doctor import run
 
             return run(request["slug"], request["revision"], request.get("baseline", True))
-        if request["action"] in ("pr_refresh", "pr_recover"):
-            from ..prs.service import refresh, request_recovery
+        if request["action"] in ("pr_refresh", "pr_recover", "run_retry"):
+            from ..prs.service import refresh, request_recovery, request_retry
 
             if request["action"] == "pr_refresh":
                 return refresh(request["run_id"])
+            if request["action"] == "run_retry":
+                return request_retry(request["run_id"], request["expected_revision"])
             return request_recovery(request["run_id"], request["expected_head"], request["expected_base"])
         if request["action"] == "browse":
             items = github_issues()

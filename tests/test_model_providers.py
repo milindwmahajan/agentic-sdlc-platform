@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 
 import pytest
@@ -78,6 +79,7 @@ def test_anthropic_strips_markdown_fences_and_tracks_usage(monkeypatch: pytest.M
     assert result.data == {"ok": True, "mode": "claude"}
     assert result.usage["total_tokens"] == 20
     assert captured["headers"]["x-api-key"] == "ant-test-key"
+    assert "raw JSON object only" in captured["payload"]["system"]
 
 
 def test_gemini_provider_generate_check_and_list(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -92,7 +94,12 @@ def test_gemini_provider_generate_check_and_list(monkeypatch: pytest.MonkeyPatch
             "candidates": [
                 {
                     "finishReason": "STOP",
-                    "content": {"parts": [{"text": '```json\n{"verdict": "ready"}\n```'}]},
+                    "content": {
+                        "parts": [
+                            {"thought": True, "text": "Reasoning trace before answer"},
+                            {"text": '```json\n{"verdict": "ready"}\n```'},
+                        ]
+                    },
                 }
             ],
             "usageMetadata": {"promptTokenCount": 14, "candidatesTokenCount": 6, "totalTokenCount": 20},
@@ -389,10 +396,10 @@ def test_api_effective_live_state_uses_worker_config_without_api_keys(
                 for role in models.ROLES
             },
             "max_output_tokens": 24000,
-            "max_calls": 7,
-            "max_repairs": 2,
-            "max_context_bytes": 180000,
-            "prompt_version": "python-v24-commit-context",
+            "max_calls": 10,
+            "max_repairs": 3,
+            "max_context_bytes": 360000,
+            "prompt_version": "python-v26-commit-context",
         },
     }
 
@@ -404,3 +411,76 @@ def test_api_effective_live_state_uses_worker_config_without_api_keys(
     assert by_pm[("anthropic", "claude-sonnet-4-6")]["available"] is True
     assert by_pm[("gemini", "gemini-2.5-pro")]["available"] is True
     assert by_pm[("gemini", "gemini-2.5-flash")]["available"] is True
+
+
+def test_json_object_extracts_largest_valid_object_from_prose_and_fences() -> None:
+    prose = (
+        'Path {id} inline {"status": "ok"} followed by fenced output:\n'
+        "```json\n"
+        '{"files": [{"path": "README.md", "content": "```bash\\necho hi\\n```"}], "summary": "done"}\n'
+        "```\n"
+        "Done!"
+    )
+    extracted = models.json_object(prose)
+    assert extracted["summary"] == "done"
+    assert extracted["files"][0]["path"] == "README.md"
+
+    assert models.json_object('Result:\n{"ok": true}') == {"ok": True}
+
+    with pytest.raises(json.JSONDecodeError):
+        models.json_object('Result: {"unterminated": ')
+    with pytest.raises(json.JSONDecodeError):
+        models.json_object("No json here")
+
+
+def test_gemini_response_schema_and_provider_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sdlc_platform.backlog.models import AIResult
+    from sdlc_platform.epics.models import Proposal
+    from sdlc_platform.live.policy import Changes, Plan, PlanDiscussion, RepairChanges, Review
+
+    for schema_cls in (Plan, PlanDiscussion, Changes, RepairChanges, Review, AIResult, Proposal):
+        converted = models._gemini_response_schema(schema_cls.model_json_schema())
+        dumped = json.dumps(converted)
+        assert '"$defs"' not in dumped
+        assert '"$ref"' not in dumped
+        assert '"additionalProperties"' not in dumped
+        assert converted["type"] == "object"
+
+    proposal_converted = models._gemini_response_schema(Proposal.model_json_schema())
+    size_schema = proposal_converted["properties"]["tickets"]["items"]["properties"]["size"]
+    assert size_schema == {"type": "string", "enum": ["S", "M", "L"], "nullable": True}
+
+    seen_bodies: list[dict] = []
+
+    def fake_post(url: str, headers: dict, body: dict) -> dict:
+        seen_bodies.append(body)
+        return {
+            "responseId": "resp-g-schema",
+            "modelVersion": "gemini-2.5-flash",
+            "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 5, "total_tokens": 10},
+            "candidates": [
+                {
+                    "finishReason": "STOP",
+                    "content": {
+                        "parts": [
+                            {"text": '{"status":"passed","summary":"ok","findings":[],"criteria":["AC-1"]}'}
+                        ]
+                    },
+                }
+            ],
+        }
+
+    monkeypatch.setattr(models, "post", fake_post)
+    res = models.GeminiProvider().generate(
+        models.ModelRequest(
+            model="gemini-2.5-flash",
+            system="sys",
+            user="usr",
+            max_output_tokens=200,
+            response_schema=Review.model_json_schema(),
+        ),
+        "gem-key",
+    )
+    assert res.data["status"] == "passed"
+    assert seen_bodies[0]["generationConfig"]["responseSchema"]["type"] == "object"
+    assert "properties" in seen_bodies[0]["generationConfig"]["responseSchema"]

@@ -421,7 +421,7 @@ def test_live_policy_and_merge_all_branches(monkeypatch: pytest.MonkeyPatch) -> 
             ),
             "implementer",
         )
-    with pytest.raises(GateError, match="exceeds pilot size limit"):
+    with pytest.raises(GateError, match="exceed PR size limit"):
         policy.apply_changes(
             {},
             Changes(
@@ -430,6 +430,17 @@ def test_live_policy_and_merge_all_branches(monkeypatch: pytest.MonkeyPatch) -> 
             ),
             "implementer",
         )
+    large_base = {"src/task_tracker/base.py": "a" * 300_000}
+    applied_large = policy.apply_changes(
+        large_base,
+        Changes(summary="Small PR", files=[FileChange(path="src/task_tracker/small.py", content="x = 1\n")]),
+        "implementer",
+    )
+    assert "src/task_tracker/small.py" in applied_large
+    with monkeypatch.context() as mp:
+        mp.setattr(policy, "MAX_REPO_BYTES", 240_000)
+        with pytest.raises(GateError, match="exceeds workspace size limit"):
+            policy.validate_candidate_size(large_base, large_base)
     assert policy.content_digest({"a.py": "x"}) == hashlib.sha256(b'{"a.py": "x"}').hexdigest()
     with pytest.raises(GateError, match="Node acceptance tests are immutable"):
         policy.validate_acceptance_repair(
@@ -763,8 +774,10 @@ def test_live_providers_and_sandbox_all_branches(monkeypatch: pytest.MonkeyPatch
                 ),
             ]
         )
-        with pytest.raises(GateError, match="exceeds pilot context size"):
-            gh.files("t" * 40)
+        with monkeypatch.context() as mp:
+            mp.setattr(policy, "MAX_REPO_BYTES", 240_000)
+            with pytest.raises(GateError, match="exceeds workspace size limit"):
+                gh.files("t" * 40)
 
         # archive() disallowed redirect, codeload redirect, error status, >MAX_STAGE_BYTES
         responses.append(
@@ -1336,6 +1349,12 @@ def test_live_activities_and_worker_all_branches(monkeypatch: pytest.MonkeyPatch
         ),
     )
     assert "files" in activities.live_implement(good_ctx)
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            activities.Model, "complete", lambda s, r, i, c: ({"summary": "", "files": []}, {"role": r})
+        )
+        bad_impl_schema = activities.live_implement(good_ctx)
+        assert "violates the schema" in bad_impl_schema["error"]
     with pytest.raises(activities.ApplicationError, match="Reserved documentation"):
         activities.live_test_author({"context": good_ctx, "files": good_ctx["files"]})
 
@@ -1385,7 +1404,20 @@ def test_live_activities_and_worker_all_branches(monkeypatch: pytest.MonkeyPatch
                 "protected_tests": [],
             }
         )
-    assert "error" in rep_big
+    assert "Repair rejected:" in rep_big["error"]
+    assert "exceed PR size limit" in rep_big["error"]
+    with monkeypatch.context() as mp:
+        mp.setattr(activities.Model, "complete", lambda s, r, i, c: ({"summary": ""}, {"role": r}))
+        with scope(node_repair_profile):
+            rep_bad = activities.live_repair(
+                {
+                    "context": {**good_ctx_no_doc, "profile": node_repair_profile},
+                    "failures": [{"kind": "unit_tests"}],
+                    "files": good_ctx_no_doc["files"],
+                    "protected_tests": [],
+                }
+            )
+        assert "schema or protected-file policy" in rep_bad["error"]
 
     # live_test_repair: disallowed stack, profile mismatch, bad failures, valid & >240KB
     node_ctx = {**good_ctx_no_doc, "profile": {**policy.profile(), "stack_adapter": "node-typescript"}}
@@ -1430,7 +1462,18 @@ def test_live_activities_and_worker_all_branches(monkeypatch: pytest.MonkeyPatch
             "protected_tests": ["tests/test_gen.py"],
         }
     )
-    assert "error" in tr_huge
+    assert "Acceptance repair rejected:" in tr_huge["error"]
+    with monkeypatch.context() as mp:
+        mp.setattr(activities.Model, "complete", lambda s, r, i, c: ({"summary": ""}, {"role": r}))
+        tr_bad = activities.live_test_repair(
+            {
+                "context": good_ctx_no_doc,
+                "failures": [{"path": "tests/test_gen.py", "code": "F821", "line": 3, "column": 12}],
+                "files": {"tests/test_gen.py": "def test_ok():\n    x = 1\n    assert undef == 1\n"},
+                "protected_tests": ["tests/test_gen.py"],
+            }
+        )
+        assert "human review required" in tr_bad["error"]
 
     # live_seal no changes & happy, live_tests bad image, live_review unknown kind / retrieval / criteria mismatch, live_publish & merge wrappers
     with pytest.raises(activities.ApplicationError, match="No changes produced"):
@@ -1736,9 +1779,9 @@ def test_live_workflow_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(InterruptedError):
         asyncio.run(wf_op.operation("live_implement", {}, model_calls=1))
 
-    # checked_candidate() failing after 2 repairs, live_test_repair branch, repaired error
+    # checked_candidate() failing after 3 repairs, live_test_repair branch, repaired error
     wf_cc = live_workflow.LiveWorkflow()
-    wf_cc.s = {**wf.s, "cycle": 2}
+    wf_cc.s = {**wf.s, "cycle": 3}
     monkeypatch.setattr(live_workflow, "verify_evidence", lambda ev, c: True)
     with pytest.raises(live_workflow.StopRun):
         FakeWF.execute_activity = staticmethod(
@@ -1838,6 +1881,7 @@ def test_live_workflow_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
                         "requirement": "R",
                         "base": {"sha": "b" * 40},
                         "baseline": [],
+                        "issue": None,
                         "profile": {"id": "p1", "repository": "o/r"},
                         "model_config": {},
                         "recovery": {"parent_id": "p0", "branch": "codex/b", "head": "h" * 40},
@@ -1983,3 +2027,214 @@ def test_live_workflow_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(live_workflow, "verify_evidence", lambda ev, c: True)
     assert _run_case(patched_flag=False, raise_kind="activity_err")["state"] == "needs_attention"
     assert _run_case(patched_flag=False, raise_kind="value_err")["state"] == "needs_attention"
+
+
+def test_live_workflow_code_review_repair_and_retry_of(monkeypatch):
+    from datetime import UTC, datetime
+
+    from sdlc_platform.live import workflow as live_workflow
+
+    class FakeWF:
+        @staticmethod
+        def info():
+            return SimpleNamespace(workflow_id="live-retry-child")
+
+        @staticmethod
+        def now():
+            return datetime(2026, 12, 9, tzinfo=UTC)
+
+        @staticmethod
+        def patched(_name):
+            return True
+
+        @staticmethod
+        async def wait_condition(_cond, timeout=None):
+            return None
+
+        @staticmethod
+        async def all_handlers_finished():
+            return True
+
+    monkeypatch.setattr(live_workflow, "workflow", FakeWF)
+    monkeypatch.setattr(live_workflow, "is_test", lambda p, a, ws="": p.startswith("tests/"))
+
+    def _run_review_case(
+        *,
+        first_code_status="failed",
+        first_sec_status="passed",
+        second_code_status="passed",
+        repair_error=None,
+        repair_spend_test_cycles=0,
+        retest_fail=False,
+        extra_findings=True,
+    ):
+        wf_c = live_workflow.LiveWorkflow()
+        review_round = {"n": 0}
+        preflight_calls = {"n": 0}
+
+        async def wait_cb(_cond, timeout=None):
+            wf_c.s["approved_plan"] = wf_c.s["plan_digest"]
+
+        FakeWF.wait_condition = staticmethod(wait_cb)
+
+        async def exec_cb(name, val, **kw):
+            if name == "persist":
+                return {}
+            if name == "live_prepare":
+                return {
+                    "usage": {"role": "planner"},
+                    "context": {
+                        "requirement": "R",
+                        "base": {"sha": "b" * 40},
+                        "baseline": [],
+                        "issue": None,
+                        "profile": {"id": "p1", "repository": "o/r"},
+                        "model_config": {},
+                        "plan": {
+                            "steps": ["s1"],
+                            "decisions": [],
+                            "risks": [],
+                            "acceptance_tests": ["at1"],
+                            "questions": [],
+                        },
+                    },
+                }
+            if name == "live_implement":
+                return {"files": {"a.py": "x"}, "usage": {"role": "implementer"}}
+            if name == "live_preflight":
+                preflight_calls["n"] += 1
+                if (
+                    repair_spend_test_cycles
+                    and preflight_calls["n"] > 2
+                    and preflight_calls["n"] <= 2 + repair_spend_test_cycles
+                ):
+                    return {"files": val["files"], "issues": [{"kind": "lint", "status": "failed"}]}
+                return {"files": val["files"], "issues": []}
+            if name == "live_test_author":
+                return {
+                    "files": {"a.py": "x", "tests/test_a.py": "def test_a(): pass"},
+                    "usage": {"role": "test_author"},
+                }
+            if name == "live_repair":
+                if repair_error:
+                    return {"error": repair_error, "usage": {}}
+                return {"files": {**val["files"], "a.py": "x2"}, "usage": {"role": "implementer"}}
+            if name == "live_seal":
+                cand = "c" * 40 if review_round["n"] == 0 else "d" * 40
+                return {"candidate": cand}
+            if name == "live_tests":
+                if val.get("candidate") == "unsealed-preflight":
+                    return {
+                        "evidence": [{"kind": "unit_tests", "candidate": "u", "status": "passed", "tests": 1}]
+                    }
+                st = "failed" if (retest_fail and val["candidate"] == "d" * 40) else "passed"
+                return {
+                    "evidence": [
+                        {
+                            "kind": k,
+                            "candidate": val["candidate"],
+                            "status": st,
+                            **({"tests": 1} if k.endswith("tests") else {}),
+                        }
+                        for k in ("unit_tests", "regression_tests", "lint")
+                    ]
+                }
+            if name == "live_review":
+                if val["kind"] == "code_review":
+                    review_round["n"] += 1
+                    st = first_code_status if review_round["n"] == 1 else second_code_status
+                    findings = ["Missing OpenAPI example"] if st == "failed" and extra_findings else []
+                    return {
+                        "evidence": {
+                            "kind": "code_review",
+                            "candidate": val["candidate"],
+                            "status": st,
+                            "findings": findings,
+                            "tests": None,
+                        }
+                    }
+                return {
+                    "evidence": {
+                        "kind": "security_review",
+                        "candidate": val["candidate"],
+                        "status": first_sec_status,
+                        "findings": [],
+                        "tests": None,
+                    }
+                }
+            if name == "live_publish":
+                return {"number": 88, "url": "https://gh/88"}
+            return {}
+
+        FakeWF.execute_activity = staticmethod(exec_cb)
+        monkeypatch.setattr(
+            live_workflow,
+            "verify_evidence",
+            lambda ev, cand: all(e.get("status") == "passed" and e.get("candidate") == cand for e in ev),
+        )
+        return asyncio.run(
+            wf_c.run({"title": "T", "requirement": "R", "criteria": ["C1"], "_retry_of": "parent-1"})
+        )
+
+    # Happy path: 1 code_review repair cycle recovers and opens PR, preserving _retry_of
+    s_ok = _run_review_case()
+    assert s_ok["state"] == "pr_opened"
+    assert s_ok["recovery_of"] == "parent-1"
+    assert s_ok["spent"] == 8 and s_ok["budget"] == 10
+
+    # live_repair returns error -> stops cleanly
+    s_err = _run_review_case(repair_error="Repair invalid")
+    assert s_err["state"] == "needs_attention"
+
+    # Security finding still stops without attempting review repair
+    s_sec = _run_review_case(first_code_status="passed", first_sec_status="failed", extra_findings=False)
+    assert s_sec["state"] == "needs_attention"
+
+    # Budget insufficient after test repairs during review-repair -> stops cleanly before seal/review
+    s_budget = _run_review_case(repair_spend_test_cycles=3)
+    assert s_budget["state"] == "needs_attention"
+
+    # Retest failure after code-review repair stops cleanly
+    s_retest = _run_review_case(retest_fail=True)
+    assert s_retest["state"] == "needs_attention"
+
+    # Second code review still fails -> stops cleanly
+    s_fail2 = _run_review_case(second_code_status="failed")
+    assert s_fail2["state"] == "needs_attention"
+
+    # Early live_prepare ActivityError still retains backlog_item_id, approved_revision, ticket, and recovery_of
+    async def fail_prepare(name, val, **kw):
+        if name == "live_prepare":
+            raise ActivityError(
+                "HTTP 503",
+                scheduled_event_id=1,
+                started_event_id=2,
+                identity="id",
+                activity_type=name,
+                activity_id="1",
+                retry_state=None,
+            )
+        return {}
+
+    FakeWF.execute_activity = staticmethod(fail_prepare)
+    wf_early = live_workflow.LiveWorkflow()
+    s_early = asyncio.run(
+        wf_early.run(
+            {
+                "title": "T",
+                "requirement": "R",
+                "criteria": ["C1"],
+                "_retry_of": "parent-early",
+                "_external_ticket": {
+                    "repository": "o/r",
+                    "backlog_item_id": "bl-early",
+                    "approved_revision": 3,
+                },
+            }
+        )
+    )
+    assert s_early["state"] == "needs_attention"
+    assert s_early["recovery_of"] == "parent-early"
+    assert s_early["backlog_item_id"] == "bl-early"
+    assert s_early["approved_revision"] == 3
+    assert s_early["ticket"]["backlog_item_id"] == "bl-early"

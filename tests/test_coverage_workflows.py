@@ -1513,3 +1513,292 @@ def test_tickets_models_providers_store_broker_engine_routes_and_workflow(
         )
     )
     assert res_obs["outcome"] in {"not_triggered", "queued", "observed", "not_ready"}
+
+
+def test_pre_pr_retry_routes_broker_store_and_backlog(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+    from psycopg.types.json import Jsonb
+    from sdlc_platform import storage
+    from sdlc_platform.backlog import store as backlog_store
+    from sdlc_platform.live.policy import GateError
+    from sdlc_platform.prs import routes as pr_routes
+    from sdlc_platform.prs import service as pr_service
+    from sdlc_platform.prs import store as pr_store
+    from sdlc_platform.repositories import store as repo_store
+    from sdlc_platform.repositories.context import scope
+    from sdlc_platform.tickets import broker as ticket_broker
+
+    # pr_routes /retry 422 without confirmation & 202 when confirmed
+    with pytest.raises(HTTPException) as exc_unconf:
+        asyncio.run(
+            pr_routes.retry("r1", pr_routes.RetryRequest(expected_revision=1, confirmed=False), object())
+        )
+    assert exc_unconf.value.status_code == 422
+    seen_broker = []
+    monkeypatch.setattr(
+        pr_routes,
+        "broker",
+        AsyncMock(side_effect=lambda req, args: seen_broker.append(args) or {"id": "live-retry-x"}),
+    )
+    assert asyncio.run(
+        pr_routes.retry("r1", pr_routes.RetryRequest(expected_revision=2, confirmed=True), object())
+    ) == {"id": "live-retry-x"}
+    assert seen_broker[0] == {"action": "run_retry", "run_id": "r1", "expected_revision": 2}
+
+    # ticket_broker run_retry dispatch
+    monkeypatch.setattr(pr_service, "request_retry", lambda rid, rev: {"id": f"retried-{rid}-{rev}"})
+    assert ticket_broker.operation({"action": "run_retry", "run_id": "r1", "expected_revision": 3}) == {
+        "id": "retried-r1-3"
+    }
+
+    # Test real PG + pre-PR overlay + request_retry guards + backlog run retry
+    monkeypatch.undo()
+    url = os.environ.get("TICKET_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TICKET_TEST_DATABASE_URL not set for real PG pre-PR retry checks")
+    monkeypatch.setenv("DATABASE_URL", url)
+    storage.migrate()
+    repo = "o/retry-test-repo"
+    with storage.connection() as c:
+        c.execute("DELETE FROM pr_recoveries WHERE parent_id LIKE 'retry-test-%'")
+        c.execute(
+            "DELETE FROM run_snapshots WHERE id LIKE 'retry-test-%' OR payload->>'recovery_of' LIKE 'retry-test-%'"
+        )
+        c.execute("DELETE FROM backlog_items WHERE payload->>'repository'=%s", (repo,))
+        c.execute("DELETE FROM repositories WHERE slug=%s", (repo,))
+
+    repo_store.save(
+        {
+            "slug": repo,
+            "display_name": "Retry Repo",
+            "default_branch": "main",
+            "stack_adapter": "python-pytest-ruff",
+        }
+    )
+    with storage.connection() as c:
+        row = c.execute("SELECT payload FROM repositories WHERE slug=%s", (repo,)).fetchone()[0]
+        row["status"] = "ready"
+        c.execute("UPDATE repositories SET payload=%s WHERE slug=%s", (Jsonb(row), repo))
+
+    # Non-live overlay returns untouched
+    assert pr_store.overlay(None) is None
+    assert pr_store.overlay({"id": "sim-1", "mode": "simulation"}) == {"id": "sim-1", "mode": "simulation"}
+
+    # Missing / PR / revision / runner health guards
+    with pytest.raises(GateError, match="stopped pre-PR"):
+        pr_service.request_retry("retry-test-missing", 1)
+    with storage.connection() as c:
+        c.execute(
+            "INSERT INTO run_snapshots VALUES (%s,2,%s)",
+            (
+                "retry-test-pr",
+                Jsonb(
+                    {
+                        "id": "retry-test-pr",
+                        "mode": "live",
+                        "state": "needs_attention",
+                        "revision": 2,
+                        "pr": {"number": 1},
+                    }
+                ),
+            ),
+        )
+    with pytest.raises(GateError, match="stopped pre-PR"):
+        pr_service.request_retry("retry-test-pr", 2)
+
+    try:
+        # Unready runner
+        with storage.connection() as c:
+            c.execute(
+                "INSERT INTO run_snapshots VALUES (%s,4,%s)",
+                (
+                    "retry-test-ext",
+                    Jsonb(
+                        {
+                            "id": "retry-test-ext",
+                            "mode": "live",
+                            "state": "needs_attention",
+                            "revision": 4,
+                            "repository": repo,
+                            "title": "T",
+                            "requirement": "Req",
+                            "criteria": ["C1"],
+                            "ticket": {"provider": "github"},
+                            "plan_approval_mode": "auto_when_clear",
+                        }
+                    ),
+                ),
+            )
+            c.execute("DELETE FROM live_runner_health")
+        with pytest.raises(GateError, match="Refresh|refresh"):
+            pr_service.request_retry("retry-test-ext", 3)
+        with scope({"repository": "other/repo"}), pytest.raises(GateError, match="another repository"):
+            pr_service.request_retry("retry-test-ext", 4)
+        with pytest.raises(GateError, match="unavailable"):
+            pr_service.request_retry("retry-test-ext", 4)
+
+        monkeypatch.setattr(
+            storage,
+            "runner_health",
+            lambda *a, **kw: {
+                "ready": True,
+                "model_config": {
+                    "roles": {
+                        "planner": {"provider": "openai", "model": "gpt-4.1"},
+                        "implementer": {"provider": "openai", "model": "gpt-4.1"},
+                        "test_author": {"provider": "openai", "model": "gpt-4.1"},
+                        "code_review": {"provider": "openai", "model": "gpt-4.1"},
+                        "security_review": {"provider": "openai", "model": "gpt-4.1"},
+                    },
+                    "max_output_tokens": 4096,
+                    "max_calls": 7,
+                    "max_repairs": 2,
+                    "max_context_bytes": 120000,
+                    "prompt_version": "v24",
+                },
+                "model_catalog": {
+                    "roles": ("planner", "implementer", "test_author", "code_review", "security_review"),
+                    "defaults": {
+                        r: "m1"
+                        for r in ("planner", "implementer", "test_author", "code_review", "security_review")
+                    },
+                    "options": [{"id": "m1", "provider": "openai", "model": "gpt-4.1", "available": True}],
+                },
+            },
+        )
+        ext_retry = pr_service.request_retry("retry-test-ext", 4)
+        assert ext_retry["id"].startswith("live-")
+        # Overlay returns recovery_run_id even with pr=None
+        overlaid = pr_store.overlay(
+            {"id": "retry-test-ext", "mode": "live", "state": "needs_attention", "pr": None}
+        )
+        assert overlaid["recovery_run_id"] == ext_retry["id"]
+        # Calling again is idempotent
+        assert pr_service.request_retry("retry-test-ext", 4)["id"] == ext_retry["id"]
+
+        # Issue number run branch
+        with storage.connection() as c:
+            c.execute(
+                "INSERT INTO run_snapshots VALUES (%s,2,%s)",
+                (
+                    "retry-test-iss",
+                    Jsonb(
+                        {
+                            "id": "retry-test-iss",
+                            "mode": "live",
+                            "state": "expired",
+                            "revision": 2,
+                            "repository": repo,
+                            "title": "TI",
+                            "requirement": "ReqI",
+                            "criteria": ["C1"],
+                            "ticket": {"number": 42},
+                        }
+                    ),
+                ),
+            )
+        iss_retry = pr_service.request_retry("retry-test-iss", 2)
+        assert iss_retry["id"].startswith("live-")
+
+        # Backlog-linked run retry updates run_id without bumping item revision
+        item = backlog_store.create(
+            {
+                "title": "Retry Backlog Item",
+                "requirement": "Allow retrying cleanly from board.",
+                "acceptance_criteria": ["HTTP 202 returned"],
+                "out_of_scope": "",
+                "dependencies": "",
+                "constraints": "",
+                "blocked_by": [],
+                "questions": [],
+            },
+            repo,
+        )
+        backlog_store.change(item["id"], 1, "ready")
+        backlog_store.change(item["id"], 1, "approve")
+        with storage.connection() as c:
+            c.execute(
+                "UPDATE backlog_items SET payload=jsonb_set(payload, '{state}', '\"sent_to_sdlc\"') WHERE id=%s",
+                (item["id"],),
+            )
+            c.execute(
+                "UPDATE backlog_items SET payload=jsonb_set(payload, '{run_id}', '\"retry-test-bl\"') WHERE id=%s",
+                (item["id"],),
+            )
+            c.execute(
+                "INSERT INTO run_snapshots VALUES (%s,5,%s)",
+                (
+                    "retry-test-bl",
+                    Jsonb(
+                        {
+                            "id": "retry-test-bl",
+                            "mode": "live",
+                            "state": "cancelled",
+                            "revision": 5,
+                            "repository": repo,
+                            "backlog_item_id": item["id"],
+                            "approved_revision": 1,
+                            "title": item["draft"]["title"],
+                            "requirement": "R",
+                            "criteria": ["C1"],
+                        }
+                    ),
+                ),
+            )
+        bl_retry = pr_service.request_retry("retry-test-bl", 5)
+        updated_item = backlog_store.get(item["id"])
+        assert updated_item["revision"] == 1
+        assert updated_item["approved_revision"] == 1
+        assert updated_item["run_id"] == bl_retry["id"]
+        assert storage.get_snapshot(bl_retry["id"])["backlog_item_id"] == item["id"]
+
+        # Backlog-linked snapshot missing backlog_item_id (early live_prepare failure) recovers linkage via backlog_items.run_id
+        with storage.connection() as c:
+            c.execute(
+                "UPDATE backlog_items SET payload=jsonb_set(payload, '{run_id}', '\"retry-test-early\"') WHERE id=%s",
+                (item["id"],),
+            )
+            c.execute(
+                "INSERT INTO run_snapshots VALUES (%s,2,%s)",
+                (
+                    "retry-test-early",
+                    Jsonb(
+                        {
+                            "id": "retry-test-early",
+                            "mode": "live",
+                            "state": "needs_attention",
+                            "revision": 2,
+                            "repository": repo,
+                            "backlog_item_id": None,
+                            "approved_revision": None,
+                            "title": item["draft"]["title"],
+                            "requirement": "R",
+                            "criteria": ["C1"],
+                        }
+                    ),
+                ),
+            )
+        early_retry = pr_service.request_retry("retry-test-early", 2)
+        assert backlog_store.get(item["id"])["run_id"] == early_retry["id"]
+        assert storage.get_snapshot(early_retry["id"])["backlog_item_id"] == item["id"]
+
+        # Unapproved / stale backlog item rejects retry cleanly
+        backlog_store.change(item["id"], 1, "archive")
+        with storage.connection() as c:
+            c.execute("DELETE FROM pr_recoveries WHERE parent_id='retry-test-bl'")
+        with pytest.raises(GateError, match="approval|approved"):
+            pr_service.request_retry("retry-test-bl", 5)
+    finally:
+        with storage.connection() as c:
+            c.execute("DELETE FROM pr_recoveries WHERE parent_id LIKE 'retry-test-%'")
+            c.execute(
+                "DELETE FROM run_snapshots WHERE id LIKE 'retry-test-%' OR payload->>'recovery_of' LIKE 'retry-test-%'"
+            )
+            c.execute(
+                "DELETE FROM backlog_versions WHERE item_id IN (SELECT id FROM backlog_items WHERE payload->>'repository'=%s)",
+                (repo,),
+            )
+            c.execute("DELETE FROM backlog_items WHERE payload->>'repository'=%s", (repo,))
+            c.execute("DELETE FROM repositories WHERE slug=%s", (repo,))

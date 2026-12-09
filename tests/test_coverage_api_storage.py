@@ -250,10 +250,10 @@ def test_api_validators_lifespan_middleware_and_routes(monkeypatch: pytest.Monke
                         for r in ("planner", "implementer", "test_author", "code_review", "security_review")
                     },
                     "max_output_tokens": 1200,
-                    "max_calls": 7,
-                    "max_repairs": 2,
-                    "max_context_bytes": 180000,
-                    "prompt_version": "python-v24-commit-context",
+                    "max_calls": 10,
+                    "max_repairs": 3,
+                    "max_context_bytes": 360000,
+                    "prompt_version": "python-v26-commit-context",
                 },
             }
         )

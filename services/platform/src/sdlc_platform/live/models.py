@@ -20,7 +20,7 @@ from .policy import GateError, profile
 from .url_policy import assert_safe_resolved_host
 
 ROLES = ("planner", "implementer", "test_author", "code_review", "security_review")
-_FENCE_RE = re.compile(r"^```(?:json)?\s*\n(.*?)\n```\s*$", re.DOTALL | re.IGNORECASE)
+_FENCE_RE = re.compile(r"^```(?:json)?\s*\n(.*)\n```\s*$", re.DOTALL | re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,38 @@ class ModelRequest:
     max_output_tokens: int
     reasoning_effort: str | None = None
     base_url: str | None = None
+    response_schema: dict | None = None
+
+
+def _gemini_response_schema(schema: dict) -> dict:
+    """Convert Pydantic JSON Schema to Gemini OpenAPI 3.0 responseSchema subset."""
+    defs = schema.get("$defs") or {}
+
+    def convert(node: dict) -> dict:
+        if "$ref" in node:
+            target = node["$ref"].rsplit("/", 1)[-1]
+            return convert(defs[target])
+        if "anyOf" in node:
+            non_null = [item for item in node["anyOf"] if item.get("type") != "null"]
+            base = convert(non_null[0]) if non_null else {"type": "string"}
+            if any(item.get("type") == "null" for item in node["anyOf"]):
+                base = {**base, "nullable": True}
+            return base
+        out: dict = {}
+        if "type" in node:
+            out["type"] = node["type"]
+        if "enum" in node:
+            out["enum"] = list(node["enum"])
+        if out.get("type") == "array" and isinstance(node.get("items"), dict):
+            out["items"] = convert(node["items"])
+        if isinstance(node.get("properties"), dict) and node["properties"]:
+            out["properties"] = {k: convert(v) for k, v in node["properties"].items()}
+            required = [k for k in node.get("required", []) if k in out["properties"]]
+            if required:
+                out["required"] = required
+        return out
+
+    return convert(schema)
 
 
 @dataclass(frozen=True)
@@ -81,7 +113,28 @@ def strip_json_fences(text: str) -> str:
 
 
 def json_object(text: str) -> dict:
-    value = json.loads(strip_json_fences(text))
+    cleaned = strip_json_fences(text)
+    try:
+        value = json.loads(cleaned)
+    except json.JSONDecodeError:
+        decoder = json.JSONDecoder()
+        best: tuple[int, dict] | None = None
+        idx = 0
+        while idx < len(cleaned):
+            pos = cleaned.find("{", idx)
+            if pos == -1:
+                break
+            try:
+                candidate, end = decoder.raw_decode(cleaned, pos)
+            except json.JSONDecodeError:
+                idx = pos + 1
+                continue
+            if isinstance(candidate, dict) and (best is None or (end - pos) > best[0]):
+                best = (end - pos, candidate)
+            idx = end
+        if best is None:
+            raise
+        return best[1]
     if not isinstance(value, dict):
         raise GateError("Model must return a JSON object")
     return value
@@ -150,7 +203,10 @@ class AnthropicProvider:
             {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
             {
                 "model": request.model,
-                "system": request.system,
+                "system": (
+                    request.system + "\n\nRespond with a single raw JSON object only. "
+                    "Do not include prose or markdown fences before or after the JSON."
+                ),
                 "messages": [{"role": "user", "content": request.user}],
                 "max_tokens": request.max_output_tokens,
             },
@@ -209,16 +265,19 @@ class GeminiProvider:
             + quote(request.model, safe="")
             + ":generateContent"
         )
+        generation_config: dict = {
+            "responseMimeType": "application/json",
+            "maxOutputTokens": request.max_output_tokens,
+        }
+        if request.response_schema:
+            generation_config["responseSchema"] = _gemini_response_schema(request.response_schema)
         response = post(
             url,
             {"x-goog-api-key": api_key},
             {
                 "systemInstruction": {"parts": [{"text": request.system}]},
                 "contents": [{"role": "user", "parts": [{"text": request.user}]}],
-                "generationConfig": {
-                    "responseMimeType": "application/json",
-                    "maxOutputTokens": request.max_output_tokens,
-                },
+                "generationConfig": generation_config,
             },
         )
         raw = response.get("usageMetadata", {})
@@ -233,7 +292,9 @@ class GeminiProvider:
         if not candidates or candidates[0].get("finishReason") != "STOP":
             raise GateError("Model response incomplete or refused; refusing partial output")
         parts = candidates[0].get("content", {}).get("parts") or []
-        text = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
+        text = "".join(
+            part.get("text", "") for part in parts if isinstance(part, dict) and not part.get("thought")
+        )
         if not text:
             raise GateError("Unexpected Gemini content; only JSON text is accepted")
         usage = {
@@ -445,7 +506,7 @@ def configuration() -> dict:
         "max_calls": p["max_calls"],
         "max_repairs": p["max_repairs"],
         "max_context_bytes": p["max_context_bytes"],
-        "prompt_version": "python-v24-commit-context",
+        "prompt_version": "python-v26-commit-context",
     }
 
 
@@ -526,6 +587,9 @@ class Model:
                         config["max_output_tokens"],
                         selected.get("reasoning_effort"),
                         selected.get("base_url"),
+                        context.get("output_schema")
+                        if isinstance(context.get("output_schema"), dict)
+                        else None,
                     ),
                     key,
                 )

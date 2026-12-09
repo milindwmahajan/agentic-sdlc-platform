@@ -25,13 +25,17 @@ def observe(run_id, value):
 
 
 def overlay(state):
-    if not state or not state.get("pr"):
+    if not state or (not state.get("pr") and state.get("mode") != "live"):
         return state
     with connection() as conn:
-        row = conn.execute("SELECT payload FROM pr_observations WHERE run_id=%s", (state["id"],)).fetchone()
         recovery = conn.execute(
             "SELECT run_id FROM pr_recoveries WHERE parent_id=%s ORDER BY base LIMIT 1", (state["id"],)
         ).fetchone()
+        row = (
+            conn.execute("SELECT payload FROM pr_observations WHERE run_id=%s", (state["id"],)).fetchone()
+            if state.get("pr")
+            else None
+        )
     result = dict(state)
     if row:
         result["pr_lifecycle"] = row[0]
@@ -42,7 +46,7 @@ def overlay(state):
     return result
 
 
-def enqueue(parent, observation, request, run_id):
+def enqueue(parent, observation, request, run_id, *, backlog_item_id=None):
     with connection() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(7392407)")
         # One recovery per original run: failures remain visible and cannot silently spend again.
@@ -53,18 +57,35 @@ def enqueue(parent, observation, request, run_id):
             "INSERT INTO pr_recoveries VALUES (%s,%s,%s,%s,%s,false)",
             (parent, observation["head"], observation["base"], run_id, Jsonb(request)),
         )
-        snapshot = new_state(run_id, {**request, "scenario": "live", "budget": 7})
+        ext = request.get("_external_ticket") or {}
+        repo = (
+            request.get("_repository_profile", {}).get("repository")
+            or ext.get("repository")
+            or "example/task-tracker-pilot"
+        )
+        snapshot = new_state(run_id, {**request, "scenario": "live", "budget": 10})
         snapshot.update(
             mode="live",
             state="queued",
             recovery_of=parent,
-            repository=request.get("_repository_profile", {}).get("repository", "example/task-tracker-pilot"),
+            repository=repo,
             pr=None,
             request_digest=request.get("_request_digest"),
         )
+        if ext.get("backlog_item_id"):
+            snapshot["backlog_item_id"] = ext["backlog_item_id"]
+            snapshot["approved_revision"] = ext.get("approved_revision")
         conn.execute(
             "INSERT INTO run_snapshots(id,revision,payload) VALUES (%s,0,%s)", (run_id, Jsonb(snapshot))
         )
+        if backlog_item_id:
+            approved_rev = ext.get("approved_revision")
+            conn.execute(
+                """UPDATE backlog_items
+                SET payload = jsonb_set(payload, '{run_id}', to_jsonb(%s::text), true)
+                WHERE id=%s AND COALESCE((payload->>'approved_revision')::int, -1)=%s""",
+                (run_id, backlog_item_id, approved_rev if approved_rev is not None else -1),
+            )
     return run_id
 
 

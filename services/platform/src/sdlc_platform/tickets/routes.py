@@ -62,7 +62,7 @@ async def broker(request, args):
     from ..repositories.context import current, require_ready
 
     if args["action"] != "repository_doctor" and current.get():
-        if args["action"] in ("start", "import_start", "pr_recover"):
+        if args["action"] in ("start", "import_start", "pr_recover", "run_retry"):
             await asyncio.to_thread(require_ready)
         args = {**args, "_repository_profile": current.get()}
     if args["action"] != "repository_doctor" and not (await asyncio.to_thread(runner_health)).get("ready"):

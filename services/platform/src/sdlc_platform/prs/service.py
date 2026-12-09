@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -113,6 +114,99 @@ def request_recovery(run_id, expected_head, expected_base):
     return {
         "id": new_id,
         "message": "Recovery queued. Fresh plan approval is required; merge remains manual.",
+    }
+
+
+def request_retry(run_id: str, expected_revision: int) -> dict:
+    run = get_snapshot(run_id)
+    if (
+        not run
+        or run.get("mode") != "live"
+        or run.get("state") not in ("needs_attention", "expired", "cancelled")
+        or run.get("pr")
+    ):
+        raise GateError("Retry is only allowed for stopped pre-PR live runs")
+    if run.get("revision") != expected_revision:
+        raise GateError("Run changed; refresh before retrying")
+    from ..live.catalog import resolve_selection
+    from ..repositories.context import current, for_slug, require_ready
+    from ..repositories.models import PILOT
+    from ..storage import connection, get_model_profile, runner_health
+
+    repo_slug = run.get("repository")
+    if current.get() and repo_slug and current.get().get("repository") != repo_slug:
+        raise GateError("Run belongs to another repository")
+    ctx_mgr = (
+        for_slug(repo_slug, ready=True)
+        if repo_slug and repo_slug != PILOT and not current.get()
+        else nullcontext()
+    )
+    with ctx_mgr:
+        profile_data = require_ready()
+        state = runner_health()
+        if not state.get("ready") or not state.get("model_catalog"):
+            raise GateError("Live runner or model configuration unavailable; check System health")
+        saved = get_model_profile()
+        selection = saved["selection"] or state["model_catalog"]["defaults"]
+        current_models = resolve_selection(selection, state["model_catalog"], state["model_config"])
+        backlog_item_id = run.get("backlog_item_id")
+        approved_rev = run.get("approved_revision")
+        if not backlog_item_id:
+            with connection() as conn:
+                linked = conn.execute(
+                    "SELECT id, payload->>'approved_revision' FROM backlog_items WHERE payload->>'run_id'=%s",
+                    (run_id,),
+                ).fetchone()
+            if linked:
+                backlog_item_id = linked[0]
+                if approved_rev is None and linked[1] is not None:
+                    approved_rev = int(linked[1])
+        request: dict = {
+            "_model_config": current_models,
+            "_merge_policy": {"mode": "manual", "revision": 0},
+            "_retry_of": run_id,
+        }
+        if backlog_item_id:
+            from ..backlog.dependencies import require as require_dependencies
+            from ..backlog.models import as_ticket
+            from ..backlog.store import Conflict, approved
+            from ..backlog.store import get as get_backlog_item
+
+            try:
+                with connection() as conn:
+                    item = get_backlog_item(backlog_item_id, conn)
+                    approved(item, approved_rev)
+                    require_dependencies(conn, item)
+                    ticket_model = as_ticket(item)
+            except (Conflict, ValueError) as exc:
+                raise GateError(str(exc)) from None
+            request.update(
+                title=ticket_model.title,
+                requirement=ticket_model.body,
+                criteria=ticket_model.acceptance_criteria,
+                issue_number=None,
+                _external_ticket=ticket_model.model_dump(),
+            )
+        else:
+            request.update({k: run[k] for k in ("title", "requirement", "criteria")})
+            ticket = run.get("ticket")
+            if ticket and ticket.get("provider"):
+                request["_external_ticket"] = ticket
+            elif ticket and ticket.get("number") is not None:
+                request["issue_number"] = ticket["number"]
+        if current.get() or profile_data:
+            request["_repository_profile"] = current.get() or profile_data
+        request["_request_digest"] = digest(request)
+        new_id = store.enqueue(
+            run_id,
+            {"head": "retry", "base": "retry"},
+            request,
+            "live-" + str(uuid4()),
+            backlog_item_id=backlog_item_id,
+        )
+    return {
+        "id": new_id,
+        "message": "Retry queued using current model settings. Same approved ticket revision preserved.",
     }
 
 

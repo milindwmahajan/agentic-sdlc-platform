@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sdlc_platform.api import app
+from sdlc_platform.live import activities
 from sdlc_platform.live.models import Model, configuration, credential
 from sdlc_platform.live.policy import (
     Changes,
@@ -300,3 +301,116 @@ def test_anthropic_nonfinal_results_fail_closed(monkeypatch, reason):
     )
     with pytest.raises(GateError, match="incomplete"):
         Model().complete("planner", "Return JSON", {})
+
+
+def test_stage_normalizers_handle_multi_provider_formatting_without_weakening_contracts():
+    assert activities._stringify_item({"file": "a.py", "msg": "ok", "empty": None}) == "file: a.py | msg: ok"
+    assert activities._stringify_item("  trimmed note  ") == "trimmed note"
+    assert activities._stringify_item(123) == 123
+
+    assert activities._normalize_plan("not-a-dict") == "not-a-dict"
+    norm_plan = activities._normalize_plan(
+        {
+            "steps": [{"step": "Add endpoint"}],
+            "risks": ["  Race  "],
+            "decisions": [{"choice": "In-memory lock"}],
+            "questions": [],
+            "acceptance_tests": [{"criterion_id": "AC-1", "tests": ["Test HTTP 200"]}],
+            "extra_reasoning": "dropped",
+        }
+    )
+    assert "extra_reasoning" not in norm_plan
+    assert norm_plan["steps"] == ["step: Add endpoint"]
+    assert norm_plan["risks"] == ["Race"]
+    assert norm_plan["decisions"] == ["choice: In-memory lock"]
+
+    assert activities._normalize_changes([], allowed_keys={"summary", "files"}) == []
+    norm_changes = activities._normalize_changes(
+        {
+            "summary": "  Added endpoint  ",
+            "diagnosis": "  Root cause fixed  ",
+            "addressed_findings": ["F-1"],
+            "files": [{"path": "./src/app.py", "content": "x = 1\n", "extra": 1}, "bad-entry"],
+            "commentary": "ignored",
+        },
+        allowed_keys={"summary", "files", "diagnosis", "addressed_findings"},
+    )
+    assert "commentary" not in norm_changes
+    assert norm_changes["summary"] == "Added endpoint"
+    assert norm_changes["diagnosis"] == "Root cause fixed"
+    assert norm_changes["files"][0] == {"path": "src/app.py", "content": "x = 1\n"}
+    assert norm_changes["files"][1] == "bad-entry"
+
+    assert activities._normalize_review(None) is None
+    norm_review = activities._normalize_review(
+        {
+            "status": " PASS ",
+            "summary": "  Clean change  ",
+            "findings": [{"location": "src/app.py", "issue": "Blocking bug"}],
+            "advisories": ["  Consider caching  "],
+            "criteria": [{"id": "AC-1", "result": "met"}],
+            "extra": "ignored",
+        }
+    )
+    assert "extra" not in norm_review
+    assert norm_review["status"] == "passed"
+    assert norm_review["summary"] == "Clean change"
+    assert norm_review["findings"] == ["location: src/app.py | issue: Blocking bug"]
+    assert norm_review["advisories"] == ["Consider caching"]
+    assert norm_review["criteria"] == ["id: AC-1 | result: met"]
+    # Non-empty findings still fail closed via Review status override in live_review
+    assert activities._REVIEW_STATUS_ALIASES["fail"] == "failed"
+
+
+def test_unused_acceptance_test_path_and_test_author_hints(monkeypatch):
+    # Python unused path and collision suffixing (_2, _3)
+    existing = {
+        "tests/test_acceptance_rename_task.py": "1",
+        "tests/test_acceptance_rename_task_2.py": "2",
+    }
+    assert (
+        activities._unused_acceptance_test_path(existing, {}, "Rename task!")
+        == "tests/test_acceptance_rename_task_3.py"
+    )
+    # Empty title fallback + monorepo Node/TypeScript workspace_root
+    assert (
+        activities._unused_acceptance_test_path(
+            {}, {"stack_adapter": "node-typescript", "workspace_root": "apps/api"}, "!!!"
+        )
+        == "apps/api/tests/acceptance_feature.test.ts"
+    )
+
+    seen_payloads = []
+    monkeypatch.setattr(activities, "model_context", lambda *args: {})
+
+    class CaptureModel:
+        def complete(self, role, instructions, context):
+            seen_payloads.append(context)
+            return {
+                "summary": "Independent acceptance checks",
+                "files": [
+                    {
+                        "path": context["suggested_test_path"],
+                        "content": "def test_rename_acceptance():\n    assert True\n",
+                    }
+                ],
+            }, {"role": role}
+
+    monkeypatch.setattr(activities, "Model", CaptureModel)
+    out = activities.live_test_author.__wrapped__(
+        {
+            "context": {
+                "files": {"tests/test_health.py": "base"},
+                "criteria": [],
+                "profile": {},
+                "task_contract": "python-feature-v1",
+                "title": "[Pilot 03] Rename a task",
+            },
+            "files": {"tests/test_health.py": "base", "tests/test_tasks.py": "unit"},
+        }
+    )
+    payload = seen_payloads[0]
+    assert payload["existing_paths"] == ["tests/test_health.py", "tests/test_tasks.py"]
+    assert payload["immutable_test_paths"] == ["tests/test_health.py", "tests/test_tasks.py"]
+    assert payload["suggested_test_path"] == "tests/test_acceptance_pilot_03_rename_a_task.py"
+    assert payload["suggested_test_path"] in out["files"]

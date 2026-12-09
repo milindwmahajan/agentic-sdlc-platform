@@ -302,9 +302,11 @@ class LiveWorkflow:
             self.s["verification_failures"] = failures
             if not failures:
                 return files
-            if self.s["cycle"] >= 2:
+            max_cycles = 3 if workflow.patched("repair-budget-v2") else 2
+            if self.s["cycle"] >= max_cycles:
                 await self.step(
-                    "needs_attention", "Verification still fails after two repair attempts; no PR published."
+                    "needs_attention",
+                    f"Verification still fails after {max_cycles} repair attempts; no PR published.",
                 )
                 raise StopRun
             test_failures = acceptance_repair_failures(failures, protected_tests)
@@ -313,7 +315,7 @@ class LiveWorkflow:
             self.s["cycle"] += 1
             await self.step(
                 "repairing",
-                f"Repair {self.s['cycle']}/2: routing verification failures to the {repair_agent}.",
+                f"Repair {self.s['cycle']}/{max_cycles}: routing verification failures to the {repair_agent}.",
             )
             repaired = await self.operation(
                 repair_activity,
@@ -333,18 +335,59 @@ class LiveWorkflow:
                 "verifying", "Rechecking repaired code, unit tests, and unchanged regression tests."
             )
 
+    async def run_reviews(self, args: dict) -> tuple[dict | None, dict | None]:
+        reviews = await asyncio.gather(
+            *[
+                self.operation("live_review", {**args, "kind": kind}, model_calls=1)
+                for kind in ("code_review", "security_review")
+            ],
+            return_exceptions=True,
+        )
+        retain = workflow.patched("retain-completed-review-evidence-v1")
+        review_evidence = [r["evidence"] for r in reviews if not isinstance(r, BaseException)]
+        if retain:
+            self.s["evidence"].extend(review_evidence)
+        for result in reviews:
+            if isinstance(result, BaseException):
+                raise result
+        if not retain:
+            self.s["evidence"].extend(review_evidence)
+        by_kind = {ev.get("kind"): ev for ev in review_evidence}
+        return by_kind.get("code_review"), by_kind.get("security_review")
+
     @workflow.run
     async def run(self, request: dict) -> dict:
-        self.s = new_state(workflow.info().workflow_id, {**request, "scenario": "live", "budget": 7})
+        review_repair_enabled = workflow.patched("code-review-repair-v1")
+        extended_budget = workflow.patched("repair-budget-v2")
+        self.s = new_state(
+            workflow.info().workflow_id,
+            {
+                **request,
+                "scenario": "live",
+                "budget": 10 if extended_budget else (9 if review_repair_enabled else 7),
+            },
+        )
+        ext_ticket = request.get("_external_ticket") or {}
         self.s.update(
             mode="live",
             request_digest=request.get("_request_digest", digest(request)),
             model_usage=[],
             pr=None,
-            repository=request.get("_repository_profile", {}).get("repository", "example/task-tracker-pilot"),
+            repository=(
+                request.get("_repository_profile", {}).get("repository")
+                or ext_ticket.get("repository")
+                or "example/task-tracker-pilot"
+            ),
             base=None,
             branch="codex/" + workflow.info().workflow_id,
         )
+        if ext_ticket:
+            self.s["ticket"] = ext_ticket
+        if ext_ticket.get("backlog_item_id"):
+            self.s["backlog_item_id"] = ext_ticket["backlog_item_id"]
+            self.s["approved_revision"] = ext_ticket.get("approved_revision")
+        if request.get("_retry_of"):
+            self.s["recovery_of"] = request["_retry_of"]
         discussion_enabled = workflow.patched("plan-discussion-v1")
         if discussion_enabled:
             self.s.update(
@@ -471,26 +514,82 @@ class LiveWorkflow:
                 "verifying",
                 "Separate code and security agents are reviewing the exact candidate with independent contexts.",
             )
-            reviews = await asyncio.gather(
-                *[
-                    self.operation("live_review", {**args, "kind": kind}, model_calls=1)
-                    for kind in ("code_review", "security_review")
-                ],
-                return_exceptions=True,
-            )
-            if workflow.patched("retain-completed-review-evidence-v1"):
-                self.s["evidence"].extend(r["evidence"] for r in reviews if not isinstance(r, BaseException))
-            for result in reviews:
-                if isinstance(result, BaseException):
-                    raise result
-            if not workflow.patched("retain-completed-review-evidence-v1"):
-                self.s["evidence"].extend(r["evidence"] for r in reviews)
+            code_ev, sec_ev = await self.run_reviews(args)
             if not verify_evidence(self.s["evidence"], self.s["candidate"]):
-                await self.step(
-                    "needs_attention",
-                    "Independent review blocked publication. Findings require a new, reviewed run.",
+                can_repair_review = (
+                    review_repair_enabled
+                    and isinstance(sec_ev, dict)
+                    and sec_ev.get("status") == "passed"
+                    and isinstance(code_ev, dict)
+                    and code_ev.get("status") == "failed"
+                    and bool(code_ev.get("findings"))
+                    and self.s["spent"] + self.s["reserved"] + 3 <= self.s["budget"]
                 )
-                raise StopRun
+                if not can_repair_review:
+                    await self.step(
+                        "needs_attention",
+                        "Independent review blocked publication. Findings require a new, reviewed run.",
+                    )
+                    raise StopRun
+                await self.step(
+                    "repairing",
+                    "Code review repair 1/1: fixing non-security review findings and rerunning full verification and independent reviews.",
+                )
+                review_failures = [
+                    {"kind": "code_review", "status": "failed", "summary": f} for f in code_ev["findings"]
+                ]
+                repaired = await self.operation(
+                    "live_repair",
+                    {
+                        "context": context,
+                        "files": tested["files"],
+                        "failures": review_failures,
+                        "protected_tests": independent_tests,
+                    },
+                    model_calls=1,
+                )
+                if repaired.get("error"):
+                    await self.step("needs_attention", repaired["error"])
+                    raise StopRun
+                repaired_files = await self.checked_candidate(context, repaired["files"], independent_tests)
+                if self.s["spent"] + self.s["reserved"] + 2 > self.s["budget"]:
+                    await self.step(
+                        "needs_attention",
+                        "Execution call limit reached after code-review repair; no PR published.",
+                    )
+                    raise StopRun
+                args = {
+                    "context": context,
+                    "files": repaired_files,
+                    "run_id": self.s["id"],
+                    "timestamp": workflow.now().isoformat(),
+                }
+                sealed = await self.operation("live_seal", args)
+                self.s["candidate"] = sealed["candidate"]
+                args["candidate"] = sealed["candidate"]
+                await self.step(
+                    "verifying",
+                    "Re-running lint, new tests, and baseline suite after code-review repair.",
+                )
+                tests = await self.operation("live_tests", args)
+                self.s["evidence"] = tests["evidence"]
+                if any(e["status"] != "passed" for e in tests["evidence"]):
+                    await self.step(
+                        "needs_attention",
+                        "Candidate tests failed after code-review repair. No PR published.",
+                    )
+                    raise StopRun
+                await self.step(
+                    "verifying",
+                    "Running fresh code and security reviews on the repaired candidate.",
+                )
+                await self.run_reviews(args)
+                if not verify_evidence(self.s["evidence"], self.s["candidate"]):
+                    await self.step(
+                        "needs_attention",
+                        "Independent review blocked publication. Findings require a new, reviewed run.",
+                    )
+                    raise StopRun
             if self.cancel_requested:
                 raise InterruptedError
             await self.step(

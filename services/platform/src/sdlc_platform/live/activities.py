@@ -27,6 +27,7 @@ from .policy import (
     new_tests_collected,
     profile,
     validate_acceptance_repair,
+    validate_candidate_size,
     validate_repair,
     verify_evidence,
 )
@@ -34,6 +35,93 @@ from .providers import GitHub
 from .repair_context import candidate_hazards
 from .sandbox import CodeCheckError, image_id, verify
 from .task_contracts import CREATE_TASK, contract_for, select_contract
+
+_REVIEW_STATUS_ALIASES = {
+    "pass": "passed",
+    "passed": "passed",
+    "fail": "failed",
+    "failed": "failed",
+    "inconclusive": "inconclusive",
+}
+
+
+def _stringify_item(item):
+    if isinstance(item, dict):
+        return " | ".join(f"{k}: {v}" for k, v in item.items() if v not in (None, ""))
+    if isinstance(item, str):
+        return item.strip()
+    return item
+
+
+def _normalize_plan(value):
+    if not isinstance(value, dict):
+        return value
+    cleaned = {
+        k: v
+        for k, v in value.items()
+        if k in {"steps", "risks", "questions", "decisions", "acceptance_tests"}
+    }
+    for field in ("steps", "risks", "decisions"):
+        if isinstance(cleaned.get(field), list):
+            cleaned[field] = [_stringify_item(item) for item in cleaned[field]]
+    return cleaned
+
+
+def _normalize_changes(value, *, allowed_keys: set[str]):
+    if not isinstance(value, dict):
+        return value
+    cleaned = {k: v for k, v in value.items() if k in allowed_keys}
+    if isinstance(cleaned.get("summary"), str):
+        cleaned["summary"] = cleaned["summary"].strip()[:2000]
+    if isinstance(cleaned.get("diagnosis"), str):
+        cleaned["diagnosis"] = cleaned["diagnosis"].strip()[:4000]
+    if isinstance(cleaned.get("files"), list):
+        cleaned["files"] = [
+            {
+                "path": f["path"].strip().removeprefix("./")
+                if isinstance(f.get("path"), str)
+                else f.get("path"),
+                "content": f.get("content"),
+            }
+            if isinstance(f, dict)
+            else f
+            for f in cleaned["files"]
+        ]
+    return cleaned
+
+
+def _normalize_review(value):
+    if not isinstance(value, dict):
+        return value
+    cleaned = {
+        k: v for k, v in value.items() if k in {"status", "summary", "findings", "advisories", "criteria"}
+    }
+    if isinstance(cleaned.get("status"), str):
+        norm = cleaned["status"].strip().lower()
+        cleaned["status"] = _REVIEW_STATUS_ALIASES.get(norm, norm)
+    if isinstance(cleaned.get("summary"), str):
+        cleaned["summary"] = cleaned["summary"].strip()[:4000]
+    for field in ("findings", "advisories", "criteria"):
+        if isinstance(cleaned.get(field), list):
+            cleaned[field] = [_stringify_item(item) for item in cleaned[field]]
+    return cleaned
+
+
+def _unused_acceptance_test_path(candidate: dict[str, str], repo_profile: dict, title: str) -> str:
+    stack_id = adapter(repo_profile)
+    ws_root = repo_profile.get("workspace_root", "")
+    prefix = f"{ws_root}/" if ws_root else ""
+    slug = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:32] or "feature"
+    stem = (
+        f"{prefix}tests/test_acceptance_{slug}" if stack_id == PYTHON else f"{prefix}tests/acceptance_{slug}"
+    )
+    ext = ".py" if stack_id == PYTHON else ".test.ts"
+    path = f"{stem}{ext}"
+    n = 2
+    while path in candidate:
+        path = f"{stem}_{n}{ext}"
+        n += 1
+    return path
 
 
 def guarded(fn):
@@ -70,6 +158,14 @@ def guarded(fn):
                 )
                 selected_profile = execution(repository, ready=True)
             selected_repo = (selected_profile or {}).get("repository") or profile().get("repository")
+            if fn.__name__ == "live_prepare":
+                tracing.ensure_root_run(
+                    info.workflow_id,
+                    repository=selected_repo,
+                    title=request.get("title"),
+                    mode="live",
+                    metadata={"stack_adapter": adapter(selected_profile or profile())},
+                )
             with tracing.activity_span(
                 info.workflow_id,
                 fn.__name__,
@@ -151,6 +247,8 @@ def model_context(context: dict, files: dict | None = None):
     }
     if context.get("recovery"):
         payload["recovery"] = context["recovery"]
+    if context.get("epic_risks"):
+        payload["epic_risks"] = context["epic_risks"]
     stack_spec = get_adapter(adapter(context.get("profile", {})))
     payload["stack_guidance"] = stack_spec.format_guidance(context.get("profile", {}))
     if not stack_spec.include_python_state_guidance:
@@ -223,6 +321,8 @@ def live_prepare(request: dict) -> dict:
         context["recovery"] = recovery
     if request.get("_external_ticket"):
         context["external_ticket"] = request["_external_ticket"]
+        if request["_external_ticket"].get("epic_risks"):
+            context["epic_risks"] = request["_external_ticket"]["epic_risks"]
     if "_merge_policy" in request:
         context["merge_policy"] = request["_merge_policy"]
     plan_mode = request.get("_plan_approval_mode") or profile().get("plan_approval_mode", "manual")
@@ -243,14 +343,6 @@ def live_prepare(request: dict) -> dict:
             or current["trigger_label"] not in latest_ticket.labels
         ):
             raise GateError("Ticket trigger authorization changed before paid planning")
-    if activity.in_activity():
-        tracing.ensure_root_run(
-            activity.info().workflow_id,
-            repository=profile().get("repository"),
-            title=request.get("title"),
-            mode="live",
-            metadata={"base_sha": base["sha"], "stack_adapter": adapter(profile())},
-        )
     stack_spec = get_adapter(adapter(context["profile"]))
     context["task_contract"] = (
         stack_spec.default_task_contract
@@ -273,7 +365,7 @@ def live_prepare(request: dict) -> dict:
     from .policy import mapped_plan
 
     try:
-        context["plan"] = mapped_plan(value, context["criteria"])
+        context["plan"] = mapped_plan(_normalize_plan(value), context["criteria"])
     except (ValidationError, GateError) as exc:
         diagnostics.failure(exc)
         # The provider call completed. Return its usage even when its plan is rejected.
@@ -320,23 +412,31 @@ def live_implement(context: dict) -> dict:
         raise GateError("Execution policy or image changed; reapprove a new run")
     with GitHub() as gh:
         gh.fresh(context)
+    stack_id = adapter(context["profile"])
+    ws_root = context["profile"].get("workspace_root", "")
     value, usage = Model().complete(
         "implementer",
         prompts.get_prompt(
             "implementer_create_task" if contract_for(context) == CREATE_TASK else "implementer_default"
         ).instructions,
-        model_context(context),
+        {
+            **model_context(context),
+            "existing_paths": sorted(context["files"]),
+            "immutable_test_paths": sorted(p for p in context["files"] if is_test(p, stack_id, ws_root)),
+            "output_schema": Changes.model_json_schema(),
+        },
     )
     try:
-        files = apply_changes(context["files"], Changes.model_validate(value), "implementer")
-        stack_id = adapter(context["profile"])
-        ws_root = context["profile"].get("workspace_root", "")
+        changes = Changes.model_validate(_normalize_changes(value, allowed_keys={"summary", "files"}))
+        files = apply_changes(context["files"], changes, "implementer")
         if not any(is_test(p, stack_id, ws_root) and p not in context["files"] for p in files):
             raise GateError("Implementation must include new unit tests")
     except (ValidationError, GateError) as exc:
         diagnostics.failure(exc)
         return {
-            "error": "Implementation output violates the schema, file policy, or required unit tests.",
+            "error": f"Implementation rejected: {exc}"
+            if isinstance(exc, GateError)
+            else "Implementation output violates the schema, file policy, or required unit tests.",
             "usage": usage,
         }
     return {"files": files, "usage": usage}
@@ -353,16 +453,26 @@ def live_test_author(request: dict) -> dict:
         candidate[documentation_path] = (
             Path(__file__).with_name("templates").joinpath("task_documentation.py").read_text()
         )
+    repo_prof = request["context"].get("profile", {})
+    stack_id = adapter(repo_prof)
+    ws_root = repo_prof.get("workspace_root", "")
     value, usage = Model().complete(
         "test_author",
         prompts.get_prompt("test_author_create_task" if legacy else "test_author_default").instructions,
         {
             **model_context(request["context"], candidate),
+            "existing_paths": sorted(candidate),
+            "immutable_test_paths": sorted(p for p in candidate if is_test(p, stack_id, ws_root)),
+            "suggested_test_path": _unused_acceptance_test_path(
+                candidate,
+                repo_prof,
+                request["context"].get("title") or request["context"].get("requirement", ""),
+            ),
             "output_schema": Changes.model_json_schema(),
         },
     )
     try:
-        changes = Changes.model_validate(value)
+        changes = Changes.model_validate(_normalize_changes(value, allowed_keys={"summary", "files"}))
     except ValidationError as exc:
         diagnostics.failure(exc)
         # Never include model text, source, or exception inputs in diagnostic messages.
@@ -395,6 +505,8 @@ def repair_feedback(failures, files):
         "E501": "Line exceeds repository length limit. Split string literals into shorter adjacent literals "
         "inside parentheses, accounting for indentation. Parentheses around an unchanged long literal "
         "do not fix it. Wrap comments/docstrings without altering behavior.",
+        "B006": "Do not use a mutable data structure (such as [] or {}) as a function argument default. "
+        "Use None as the default and initialize a new list/dict inside the function body.",
         "B008": "A function call is used as a parameter default. For FastAPI Body/Depends/Query metadata, "
         "use typing.Annotated: parameter: Annotated[ExistingType, Body(...)] rather than "
         "parameter: ExistingType = Body(...). Preserve metadata and required/optional behavior; "
@@ -494,7 +606,9 @@ def live_repair(request: dict) -> dict:
         },
     )
     try:
-        changes = RepairChanges.model_validate(value)
+        changes = RepairChanges.model_validate(
+            _normalize_changes(value, allowed_keys={"summary", "files", "diagnosis", "addressed_findings"})
+        )
         validate_repair(changes, len(feedback))
         protected = set(context["files"]) | set(request["protected_tests"])
         for change in changes.files:
@@ -513,8 +627,7 @@ def live_repair(request: dict) -> dict:
         # then overlay only validated replacements on the complete current candidate.
         apply_changes(context["files"], changes, "implementer")
         files = {**request["files"], **{f.path: f.content for f in changes.files}}
-        if sum(len(c.encode()) for c in files.values()) > 240000:
-            raise GateError("Repaired candidate exceeds pilot size limit")
+        validate_candidate_size(files, context["files"])
         return {
             "files": files,
             "usage": usage,
@@ -523,7 +636,12 @@ def live_repair(request: dict) -> dict:
         }
     except (ValidationError, GateError) as exc:
         diagnostics.failure(exc)
-        return {"error": "Repair output violates the schema or protected-file policy", "usage": usage}
+        return {
+            "error": f"Repair rejected: {exc}"
+            if isinstance(exc, GateError)
+            else "Repair output violates the schema or protected-file policy",
+            "usage": usage,
+        }
 
 
 @guarded
@@ -551,17 +669,20 @@ def live_test_repair(request: dict) -> dict:
         },
     )
     try:
-        changes = RepairChanges.model_validate(value)
+        changes = RepairChanges.model_validate(
+            _normalize_changes(value, allowed_keys={"summary", "files", "diagnosis", "addressed_findings"})
+        )
         validate_repair(changes, len(feedback))
         validate_acceptance_repair(request["files"], changes, allowed, request["failures"])
         files = {**request["files"], **{f.path: f.content for f in changes.files}}
-        if sum(len(c.encode()) for c in files.values()) > 240000:
-            raise GateError("Repaired candidate exceeds pilot size limit")
+        validate_candidate_size(files, context["files"])
         return {"files": files, "usage": usage, "diagnosis": changes.diagnosis}
     except (ValidationError, GateError) as exc:
         diagnostics.failure(exc)
         return {
-            "error": "Acceptance repair exceeded the permitted lint-only edits; human review required",
+            "error": f"Acceptance repair rejected: {exc}"
+            if isinstance(exc, GateError)
+            else "Acceptance repair exceeded the permitted lint-only edits; human review required",
             "usage": usage,
         }
 
@@ -618,11 +739,12 @@ def live_review(request: dict) -> dict:
                 for p, c in request["context"]["files"].items()
                 if p != "uv.lock" and c != request["files"].get(p)
             },
+            "criteria_count": len(request["context"]["criteria"]),
             "output_schema": Review.model_json_schema(),
         },
     )
     try:
-        review = Review.model_validate(value)
+        review = Review.model_validate(_normalize_review(value))
         if len(review.criteria) != len(request["context"]["criteria"]):
             raise GateError("Review did not assess every acceptance criterion")
     except (ValidationError, GateError) as exc:
