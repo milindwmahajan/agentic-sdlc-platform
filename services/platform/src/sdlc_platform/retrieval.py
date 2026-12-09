@@ -165,6 +165,9 @@ def search(repository, sha, files, query, *, path=None, symbol=None, limit=12):
     return output
 
 
+MAX_CONTEXT_CHARS = 220_000
+
+
 def context_source(context, files=None):
     """Retrieve baseline context; always include every changed file, explicitly uncommitted."""
     baseline = context["files"]
@@ -177,16 +180,25 @@ def context_source(context, files=None):
     index(repository, sha, baseline)
     hits = search(repository, sha, baseline, context["requirement"] + " " + " ".join(context["criteria"]))
     required = {p for p in current if current[p] != baseline.get(p)}
-    selected = (
+    mandatory = (
         required
         | set(context.get("retrieval_required_paths", []))
-        | {h["path"] for h in hits}
         | {p for p in current if p in {"pyproject.toml", "Dockerfile", "compose.yaml"}}
-    )
-    source = {p: current[p] for p in sorted(selected) if p in current and p != "uv.lock"}
-    if sum(len(c) for c in source.values()) > 100000:
+    ) - {"uv.lock"}
+    source = {p: current[p] for p in sorted(mandatory) if p in current}
+    used = sum(len(c) for c in source.values())
+    if used > MAX_CONTEXT_CHARS:
         raise GateError("Required context exceeds review budget; split the ticket into smaller changes")
-    return source, {
+    for hit in hits:
+        path = hit["path"]
+        if path in source or path == "uv.lock" or path not in current:
+            continue
+        size = len(current[path])
+        if used + size > MAX_CONTEXT_CHARS:
+            continue
+        source[path] = current[path]
+        used += size
+    return {p: source[p] for p in sorted(source)}, {
         "repository_id": repository,
         "commit_sha": sha,
         "matches": hits,

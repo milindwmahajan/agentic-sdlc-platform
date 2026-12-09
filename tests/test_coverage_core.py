@@ -479,7 +479,7 @@ def test_domain_operations_embeddings_retrieval_audit_auth_analytics_and_repo_st
                 "retrieval_enabled": True,
                 "profile": {"repository": "o/r"},
                 "base": {"sha": "a" * 40},
-                "files": {"big.txt": "x" * 100001},
+                "files": {"big.txt": "x" * 220001},
                 "retrieval_required_paths": ["big.txt"],
                 "requirement": "req",
                 "criteria": ["c1"],

@@ -17,6 +17,17 @@ class GateError(ValueError):
     pass
 
 
+MAX_CHANGE_BYTES = 240_000
+MAX_REPO_BYTES = 5_000_000
+
+
+def validate_candidate_size(files: dict[str, str], baseline: dict[str, str]) -> None:
+    if sum(len(c.encode()) for p, c in files.items() if baseline.get(p) != c) > MAX_CHANGE_BYTES:
+        raise GateError("Candidate changes exceed PR size limit")
+    if sum(len(c.encode()) for c in files.values()) > MAX_REPO_BYTES:
+        raise GateError("Repository candidate exceeds workspace size limit")
+
+
 class CriterionVerification(BaseModel):
     model_config = ConfigDict(extra="forbid")
     criterion_id: str = Field(pattern=r"^AC-[1-9][0-9]*$")
@@ -164,8 +175,7 @@ def apply_changes(base: dict[str, str], changes: Changes, role: str) -> dict[str
         if f.path.endswith("conftest.py") or f.path.endswith("sitecustomize.py"):
             raise GateError("Test hooks cannot be generated")
         result[f.path] = f.content
-    if sum(len(s.encode()) for s in result.values()) > 240000:
-        raise GateError("Candidate exceeds pilot size limit")
+    validate_candidate_size(result, base)
     return result
 
 

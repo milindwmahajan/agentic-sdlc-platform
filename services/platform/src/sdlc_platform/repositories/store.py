@@ -68,10 +68,10 @@ def execution(slug, ready=False):
         "id": "python-pytest-ruff",
         "manifest_hashes": {},
         "baseline_tests": 1,
-        "max_calls": 7,
+        "max_calls": 10,
         "max_completion_tokens": 24000,
-        "max_context_bytes": 180000,
-        "max_repairs": 2,
+        "max_context_bytes": 360000,
+        "max_repairs": 3,
         "baseline_mode": "latest_validated",
     }
     stack = item.get("stack_adapter", "python-pytest-ruff")

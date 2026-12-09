@@ -222,10 +222,12 @@ def verify(
                     if workspace_root
                     else raw_normalized
                 )
+                from . import policy
+
                 if (
                     normalized.keys() != files.keys()
                     or not all(isinstance(c, str) for c in normalized.values())
-                    or sum(len(c.encode()) for c in normalized.values()) > 240000
+                    or sum(len(c.encode()) for c in normalized.values()) > policy.MAX_REPO_BYTES
                     or any(
                         normalized[p] != c
                         for p, c in files.items()

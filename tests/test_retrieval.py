@@ -167,3 +167,33 @@ def test_non_openai_legacy_key_never_sent_to_openai(monkeypatch):
         embeddings, "connection", lambda: pytest.fail("No request may be claimed with another provider key")
     )
     assert embeddings.cached_vectors(["task"]) is None
+
+
+def test_retrieval_packs_ranked_hits_within_budget(monkeypatch):
+    files = {
+        "src/changed.py": "def changed():\n    return 1\n",
+        "src/fit.py": "def helper():\n    return 2\n",
+        "src/huge.py": "def huge():\n    return '" + ("x" * (retrieval.MAX_CONTEXT_CHARS + 50)) + "'\n",
+    }
+    changed = {**files, "src/changed.py": "def changed():\n    return 99\n"}
+    monkeypatch.setattr(retrieval, "index", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        retrieval,
+        "search",
+        lambda *a, **kw: [{"path": "src/huge.py"}, {"path": "src/fit.py"}],
+    )
+    source, provenance = retrieval.context_source(
+        {
+            "retrieval_enabled": True,
+            "profile": {"repository": "team/one"},
+            "base": {"sha": SHA},
+            "files": files,
+            "requirement": "update changed",
+            "criteria": ["Return 99"],
+        },
+        changed,
+    )
+    assert "src/changed.py" in source
+    assert "src/fit.py" in source
+    assert "src/huge.py" not in source
+    assert provenance["uncommitted_paths"] == ["src/changed.py"]

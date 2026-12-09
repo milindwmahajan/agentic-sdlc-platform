@@ -133,6 +133,7 @@ def test_deterministic_ids_and_safe_trace_url():
     id2 = tracing.root_run_id("live-123")
     id3 = tracing.root_run_id("live-456")
     assert id1 == id2 != id3
+    assert id1.version == 7
     assert tracing.feedback_id("live-123", "pr_merged") == tracing.feedback_id("live-123", "pr_merged")
     assert tracing.feedback_id("live-123", "pr_merged") != tracing.feedback_id("live-123", "pr_published")
 
@@ -390,6 +391,7 @@ def test_sync_snapshot_feedback_and_pr_feedback(monkeypatch, diag_records):
     )
     assert emitted == ["human_plan_approved"]
     assert client.create_feedback.call_count == 1
+    assert client.create_feedback.call_args.kwargs["trace_id"] == tracing.root_run_id("live-1")
 
     # Terminal pr_opened with passing evidence and 0 repair cycles
     client.reset_mock()
@@ -563,3 +565,53 @@ def test_integrations_with_model_activity_sandbox_persist_and_pr(monkeypatch, di
     monkeypatch.setattr(pr_service.store, "observe", lambda rid, obs: obs)
     pr_service.refresh("live-p1")
     assert client.create_feedback.call_args.kwargs["key"] == "pr_merged"
+
+
+def test_resolve_root_dotted_order_db_fallback_and_fail_safe(monkeypatch, diag_records):
+    tracing._root_dotted_orders.clear()
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert tracing._resolve_root_dotted_order("live-db-1") is None
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/db")
+    calls = []
+    monkeypatch.setattr(
+        storage,
+        "get_run_trace_dotted_order",
+        lambda rid: calls.append(rid) or "20261209T000000Zabc",
+    )
+    assert tracing._resolve_root_dotted_order("live-db-1") == "20261209T000000Zabc"
+    assert tracing._resolve_root_dotted_order("live-db-1") == "20261209T000000Zabc"
+    assert calls == ["live-db-1"]
+
+    tracing._root_dotted_orders.clear()
+    monkeypatch.setattr(
+        storage,
+        "get_run_trace_dotted_order",
+        lambda _: (_ for _ in ()).throw(RuntimeError("db down")),
+    )
+    token = diagnostics.begin(run_id="live-db-err")
+    try:
+        assert tracing._resolve_root_dotted_order("live-db-err") is None
+        assert any(r["event"] == "langsmith_trace_failed" for r in diag_records)
+    finally:
+        diagnostics.end(token)
+
+
+def test_guarded_live_prepare_creates_root_before_activity_span(monkeypatch):
+    _enable_tracing(monkeypatch)
+    monkeypatch.delenv("SDLC_REPOSITORY_REGISTRY", raising=False)
+    tracing._root_dotted_orders.clear()
+
+    @guarded
+    def live_prepare(req):
+        return {"ok": True}
+
+    env = ActivityEnvironment()
+    res = env.run(live_prepare, {"title": "Test live prepare"})
+    assert res == {"ok": True}
+    root_tree, act_tree = FakeRunTree.instances[:2]
+    assert root_tree.name == "sdlc_live_run"
+    assert root_tree.posted is True
+    assert act_tree.name == "live_prepare"
+    assert act_tree.parent_run_id == root_tree.id
+    assert act_tree.parent_dotted_order == root_tree.dotted_order

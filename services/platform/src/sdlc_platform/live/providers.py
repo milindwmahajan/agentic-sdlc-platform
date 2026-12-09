@@ -128,16 +128,18 @@ class GitHub:
                 continue
             if entry["type"] == "tree":
                 continue
-            if entry["mode"] != "100644" or entry.get("size", 0) > 160000:
+            if entry["mode"] != "100644" or entry.get("size", 0) > 512_000:
                 raise GateError("Unsupported source mode or oversized file")
-            from .policy import safe_path
+            from . import policy
 
-            if not safe_path(path):
+            if not policy.safe_path(path):
                 raise GateError("Unsafe source path")
             blob = self.call("GET", "git/blobs/" + entry["sha"])
             result[path] = base64.b64decode(blob["content"], validate=False).decode("utf-8")
-        if sum(len(v.encode()) for v in result.values()) > 240000:
-            raise GateError("Repository exceeds pilot context size")
+        from . import policy
+
+        if sum(len(v.encode()) for v in result.values()) > policy.MAX_REPO_BYTES:
+            raise GateError("Repository exceeds workspace size limit")
         return result
 
     def archive(self, sha: str) -> bytes:

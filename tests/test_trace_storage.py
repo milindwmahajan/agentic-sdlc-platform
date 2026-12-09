@@ -50,6 +50,14 @@ def test_storage_trace_helpers_and_overlay(monkeypatch):
         "trace_mode": "scrubbed",
     }
 
+    # get_run_trace_dotted_order missing vs empty vs present
+    monkeypatch.setattr(storage, "connection", lambda: FakeConn(None))
+    assert storage.get_run_trace_dotted_order("run-missing") is None
+    monkeypatch.setattr(storage, "connection", lambda: FakeConn((None,)))
+    assert storage.get_run_trace_dotted_order("run-empty") is None
+    monkeypatch.setattr(storage, "connection", lambda: FakeConn(("20261209T000000Z123",)))
+    assert storage.get_run_trace_dotted_order("run-1") == "20261209T000000Z123"
+
     # trace_overlay guards: empty/missing id, no DATABASE_URL, exception, missing row, present row
     assert storage.trace_overlay(None) is None
     assert storage.trace_overlay({}) == {}
@@ -244,9 +252,15 @@ def test_real_postgres_run_traces_if_configured(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", url)
     storage.migrate()
     storage.save_run_trace(
-        "live-pg-1", "trace-pg-1", "proj-pg", "https://smith.langchain.com/r/pg-1", "scrubbed"
+        "live-pg-1",
+        "trace-pg-1",
+        "proj-pg",
+        "https://smith.langchain.com/r/pg-1",
+        "scrubbed",
+        "20261209T000000Zpg1",
     )
     row = storage.get_run_trace("live-pg-1")
     assert row["trace_id"] == "trace-pg-1"
+    assert storage.get_run_trace_dotted_order("live-pg-1") == "20261209T000000Zpg1"
     assert storage.trace_overlay({"id": "live-pg-1"})["trace"] == row
     assert tracing.safe_trace_url(row["trace_url"]) == row["trace_url"]

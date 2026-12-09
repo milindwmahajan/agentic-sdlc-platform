@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from contextlib import contextmanager
@@ -89,7 +90,10 @@ def status_summary() -> dict[str, Any]:
 
 
 def root_run_id(run_id: str) -> UUID:
-    return uuid5(NAMESPACE_URL, f"sdlc-studio:run:{run_id}")
+    raw = bytearray(hashlib.sha256(f"sdlc-studio:run:{run_id}".encode()).digest()[:16])
+    raw[6] = (raw[6] & 0x0F) | 0x70
+    raw[8] = (raw[8] & 0x3F) | 0x80
+    return UUID(bytes=bytes(raw))
 
 
 def feedback_id(run_id: str, key: str) -> UUID:
@@ -192,15 +196,34 @@ def _persist_trace_record(
     project: str,
     url: str | None,
     mode: str,
+    dotted_order: str | None = None,
 ) -> None:
     try:
         if not os.environ.get("DATABASE_URL"):
             return
         from ..storage import save_run_trace
 
-        save_run_trace(run_id, trace_id, project, url, mode)
+        save_run_trace(run_id, trace_id, project, url, mode, dotted_order)
     except Exception as exc:  # noqa: BLE001 -- tracing storage must never block or retry model work
         _emit_failure(exc)
+
+
+def _resolve_root_dotted_order(run_id: str) -> str | None:
+    cached = _root_dotted_orders.get(run_id)
+    if cached:
+        return cached
+    try:
+        if not os.environ.get("DATABASE_URL"):
+            return None
+        from ..storage import get_run_trace_dotted_order
+
+        loaded = get_run_trace_dotted_order(run_id)
+    except Exception as exc:  # noqa: BLE001 -- tracing storage fallback must never fail execution
+        _emit_failure(exc)
+        return None
+    if loaded:
+        _root_dotted_orders[run_id] = loaded
+    return loaded
 
 
 class SpanHandle:
@@ -282,7 +305,7 @@ def ensure_root_run(
             url = safe_trace_url(tree.get_url())
         except Exception:  # noqa: BLE001 -- URL resolution is optional convenience metadata
             url = None
-        _persist_trace_record(run_id, str(rid), project, url, current_mode)
+        _persist_trace_record(run_id, str(rid), project, url, current_mode, tree.dotted_order)
         return {"trace_id": str(rid), "project": project, "trace_url": url, "trace_mode": current_mode}
     except Exception as exc:  # noqa: BLE001 -- telemetry must never block execution
         _emit_failure(exc)
@@ -317,7 +340,7 @@ def activity_span(
             run_type="chain",
             trace_id=rid,
             parent_run_id=rid,
-            parent_dotted_order=_root_dotted_orders.get(run_id),
+            parent_dotted_order=_resolve_root_dotted_order(run_id),
             session_name=project,
             inputs=scrub(inputs or {}, mode=current_mode),
             tags=tags,
@@ -458,8 +481,10 @@ def _create_feedback(
     *,
     comment: str | None = None,
 ) -> None:
+    rid = root_run_id(run_id)
     client.create_feedback(
-        run_id=root_run_id(run_id),
+        run_id=rid,
+        trace_id=rid,
         key=key,
         score=score,
         comment=comment,

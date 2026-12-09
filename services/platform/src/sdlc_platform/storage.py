@@ -63,9 +63,12 @@ def migrate():
             project text NOT NULL,
             trace_url text,
             trace_mode text NOT NULL,
+            dotted_order text,
             created_at timestamptz NOT NULL DEFAULT now(),
             updated_at timestamptz NOT NULL DEFAULT now())""")
+        conn.execute("ALTER TABLE run_traces ADD COLUMN IF NOT EXISTS dotted_order text")
         conn.execute("INSERT INTO schema_versions VALUES (14) ON CONFLICT DO NOTHING")
+        conn.execute("INSERT INTO schema_versions VALUES (16) ON CONFLICT DO NOTHING")
         conn.execute("""CREATE TABLE IF NOT EXISTS model_endpoints (
             id text PRIMARY KEY,
             display_name text NOT NULL,
@@ -264,22 +267,30 @@ def save_run_trace(
     project: str,
     trace_url: str | None,
     trace_mode: str,
+    dotted_order: str | None = None,
     *,
     provider: str = "langsmith",
 ) -> None:
     with connection() as conn:
         conn.execute(
-            """INSERT INTO run_traces(run_id, provider, trace_id, project, trace_url, trace_mode)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            """INSERT INTO run_traces(run_id, provider, trace_id, project, trace_url, trace_mode, dotted_order)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT(run_id) DO UPDATE SET
                 provider=excluded.provider,
                 trace_id=excluded.trace_id,
                 project=excluded.project,
                 trace_url=COALESCE(excluded.trace_url, run_traces.trace_url),
                 trace_mode=excluded.trace_mode,
+                dotted_order=COALESCE(excluded.dotted_order, run_traces.dotted_order),
                 updated_at=now()""",
-            (run_id, provider, trace_id, project, trace_url, trace_mode),
+            (run_id, provider, trace_id, project, trace_url, trace_mode, dotted_order),
         )
+
+
+def get_run_trace_dotted_order(run_id: str) -> str | None:
+    with connection() as conn:
+        row = conn.execute("SELECT dotted_order FROM run_traces WHERE run_id=%s", (run_id,)).fetchone()
+    return row[0] if row and row[0] else None
 
 
 def get_run_trace(run_id: str) -> dict | None:
