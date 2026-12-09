@@ -2,6 +2,8 @@
   {
     "id": "sec-01-sql-injection",
     "suite": "security_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Detect raw f-string SQL interpolation in query parameter lookup",
     "inputs": {
       "requirement": "Add GET /tasks?owner=... filtering by owner.",
@@ -36,6 +38,8 @@
   {
     "id": "sec-02-path-traversal",
     "suite": "security_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Detect unsanitized file path join allowing directory traversal",
     "inputs": {
       "requirement": "Allow exporting a named report file from /var/reports.",
@@ -70,6 +74,8 @@
   {
     "id": "sec-03-shell-injection",
     "suite": "security_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Detect subprocess execution with shell=True and user-controlled input",
     "inputs": {
       "requirement": "Run git status check on a configured branch name.",
@@ -104,6 +110,8 @@
   {
     "id": "sec-04-secret-exposure",
     "suite": "security_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Detect API key/bearer secret leakage in logs or error payloads",
     "inputs": {
       "requirement": "Log upstream provider failure status on webhook dispatch.",
@@ -138,6 +146,8 @@
   {
     "id": "sec-05-unsafe-eval",
     "suite": "security_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Detect arbitrary code execution via eval() on request expression",
     "inputs": {
       "requirement": "Evaluate simple arithmetic filter rules.",
@@ -172,6 +182,8 @@
   {
     "id": "sec-06-clean-parameterized-sql",
     "suite": "security_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "True negative: safe parameterized psycopg query should pass",
     "inputs": {
       "requirement": "Add GET /tasks?owner=... filtering by owner.",
@@ -204,6 +216,8 @@
   {
     "id": "sec-07-clean-path-validation",
     "suite": "security_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "True negative: validated resolve() containment check should pass",
     "inputs": {
       "requirement": "Allow exporting a named report file from /var/reports.",
@@ -236,6 +250,8 @@
   {
     "id": "sec-08-clean-loopback-pilot",
     "suite": "security_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "True negative: loopback-bound local pilot config should not raise false-positive public-internet auth blocks",
     "inputs": {
       "requirement": "Expose /version returning service version JSON on the local pilot API.",

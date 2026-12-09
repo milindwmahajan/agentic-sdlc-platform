@@ -188,6 +188,29 @@ def _eval_model_config(
     return {**base, "roles": roles}
 
 
+def _prepare_candidate(
+    suite: str,
+    case: dict[str, Any],
+    outputs: dict[str, Any],
+    *,
+    execute_sandbox: bool,
+    sandbox_fn: Any,
+) -> dict[str, Any]:
+    if suite == "implementer_e2e":
+        return evaluate_implementer_candidate(
+            outputs, case, execute_sandbox=execute_sandbox, sandbox_fn=sandbox_fn
+        )
+    if suite == "test_author_mutation":
+        return evaluate_mutation_candidate(
+            outputs, case, execute_sandbox=execute_sandbox, sandbox_fn=sandbox_fn
+        )
+    if suite == "repair_loop":
+        return evaluate_repair_candidate(
+            outputs, case, execute_sandbox=execute_sandbox, sandbox_fn=sandbox_fn
+        )
+    return outputs
+
+
 def _evaluate_case(
     suite: str,
     case: dict[str, Any],
@@ -197,19 +220,9 @@ def _evaluate_case(
     sandbox_fn: Any,
     tie_breaker_judge: Callable[[str, dict[str, Any]], bool] | None,
 ) -> dict[str, dict[str, Any]]:
-    prepared = outputs
-    if suite == "implementer_e2e":
-        prepared = evaluate_implementer_candidate(
-            outputs, case, execute_sandbox=execute_sandbox, sandbox_fn=sandbox_fn
-        )
-    elif suite == "test_author_mutation":
-        prepared = evaluate_mutation_candidate(
-            outputs, case, execute_sandbox=execute_sandbox, sandbox_fn=sandbox_fn
-        )
-    elif suite == "repair_loop":
-        prepared = evaluate_repair_candidate(
-            outputs, case, execute_sandbox=execute_sandbox, sandbox_fn=sandbox_fn
-        )
+    prepared = _prepare_candidate(
+        suite, case, outputs, execute_sandbox=execute_sandbox, sandbox_fn=sandbox_fn
+    )
 
     evaluators = SUITE_EVALUATORS[suite]
     scores: dict[str, dict[str, Any]] = {}
@@ -296,13 +309,12 @@ def _summarize_case_scores(
         keys = list(case_results[0]["scores"].keys())
         for key in keys:
             metrics[key] = round(sum(c["scores"][key]["score"] for c in case_results) / total * 100, 1)
-            obs = [
-                t[key]["score"] * 100.0
-                for c in case_results
-                for t in (c.get("trial_scores") or [c["scores"]])
-            ]
-            mean = sum(obs) / len(obs)
-            metric_variance[key] = round(sum((x - mean) ** 2 for x in obs) / len(obs), 2)
+            case_variances: list[float] = []
+            for c in case_results:
+                trial_obs = [t[key]["score"] * 100.0 for t in (c.get("trial_scores") or [c["scores"]])]
+                c_mean = sum(trial_obs) / len(trial_obs)
+                case_variances.append(sum((x - c_mean) ** 2 for x in trial_obs) / len(trial_obs))
+            metric_variance[key] = round(sum(case_variances) / len(case_variances), 2)
 
     false_positives = 0
     negatives = 0
@@ -519,7 +531,16 @@ def run_suite(
 
     dataset_name = _sync_langsmith_dataset(client, suite, cases)
     evaluators = SUITE_EVALUATORS[suite]
+    if tie_breaker_judge is not None:
+
+        def _live_defect_recall(outputs: dict[str, Any], reference_outputs: dict[str, Any]) -> dict[str, Any]:
+            return eval_defect_recall(outputs, reference_outputs, tie_breaker_judge=tie_breaker_judge)
+
+        _live_defect_recall.__name__ = "eval_defect_recall"
+        evaluators = [_live_defect_recall if ev is eval_defect_recall else ev for ev in evaluators]
+
     case_by_id = {c["id"]: c for c in cases}
+    case_by_inputs = {json.dumps(c["inputs"], sort_keys=True): c for c in cases}
     recorded: list[dict[str, Any]] = []
 
     def target(inputs: dict[str, Any]) -> dict[str, Any]:
@@ -533,7 +554,18 @@ def run_suite(
             in_t, out_t = _record_usage(raw_usage, tokens)
             input_tokens += in_t
             output_tokens += out_t
-            return data
+            matched_case = case_by_inputs.get(json.dumps(inputs, sort_keys=True))
+            return (
+                _prepare_candidate(
+                    suite,
+                    matched_case,
+                    data,
+                    execute_sandbox=execute_sandbox,
+                    sandbox_fn=sandbox_fn,
+                )
+                if matched_case is not None
+                else data
+            )
         except Exception as exc:  # noqa: BLE001 -- record failed model attempt in eval row
             latencies.append((time.monotonic() - started) * 1000)
             return {"_error": type(exc).__name__}

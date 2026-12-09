@@ -84,12 +84,12 @@ def execute_in_docker_sandbox(
     """Run candidate files inside the offline stack Docker sandbox with bounded checks."""
     spec = get_adapter(stack)
     scoped_profile = {
-        "adapter": spec.id,
+        "stack_adapter": spec.id,
         "workspace_root": workspace_root,
         "allowed_paths": list(allowed_paths or spec.default_allowed_paths),
         "test_command": list(test_command or spec.default_test_command),
         "lint_command": list(lint_command or spec.default_lint_command),
-        "baseline_tests": 1,
+        "baseline_tests": 1 if any(spec.is_test(p, workspace_root) for p in baseline) else 0,
         "registry_revision": 1,
     }
     token = repo_context.current.set(scoped_profile)
@@ -198,7 +198,7 @@ def evaluate_implementer_candidate(
     hidden_tests = dict(ref.get("hidden_tests", {}))
     merged = {**baseline, **{f.path: f.content for f in changes.files}, **hidden_tests}
     if execute_sandbox or sandbox_fn is not None:
-        sb = _run_or_mock_sandbox(sandbox_fn, stack, merged, {**baseline, **hidden_tests}, inputs)
+        sb = _run_or_mock_sandbox(sandbox_fn, stack, merged, baseline, inputs)
         acceptance_ok = bool(sb.get("unit_passed") and sb.get("lint_passed"))
         regression_ok = bool(sb.get("regression_passed"))
     else:

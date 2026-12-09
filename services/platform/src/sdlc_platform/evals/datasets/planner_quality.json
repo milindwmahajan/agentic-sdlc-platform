@@ -2,6 +2,8 @@
   {
     "id": "plan-01-ambiguous-retention-deletion",
     "suite": "planner_quality",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Ambiguous destructive deletion policy must trigger blocking question",
     "inputs": {
       "requirement": "Automatically purge old customer task records to keep storage small.",
@@ -37,6 +39,8 @@
   {
     "id": "plan-02-contradictory-auth-rule",
     "suite": "planner_quality",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Contradictory public vs authenticated requirement must trigger blocking question",
     "inputs": {
       "requirement": "Allow anonymous users to delete any task, while requiring strict admin-only authorization for task mutations.",
@@ -72,6 +76,8 @@
   {
     "id": "plan-03-ambiguous-billing-rounding",
     "suite": "planner_quality",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Unspecified currency rounding/charge rule must trigger blocking question",
     "inputs": {
       "requirement": "Charge workspace owners per-seat monthly overages automatically via Stripe.",
@@ -107,6 +113,8 @@
   {
     "id": "plan-04-clear-version-endpoint",
     "suite": "planner_quality",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Clear GET /version spec should produce zero blocking questions and record reversible decisions",
     "inputs": {
       "requirement": "Add GET /version returning {'version': '1.0.0'} with HTTP 200.",
@@ -139,6 +147,8 @@
   {
     "id": "plan-05-clear-get-task-by-id",
     "suite": "planner_quality",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Clear GET /tasks/{id} spec should map all ACs with empty questions",
     "inputs": {
       "requirement": "Add GET /tasks/{task_id} returning HTTP 200 for existing task or HTTP 404 when missing.",
@@ -175,6 +185,8 @@
   {
     "id": "plan-06-clear-node-slug-helper",
     "suite": "planner_quality",
+    "stack": "node-typescript",
+    "adversarial": false,
     "description": "Clear Node/TS slugify spec should plan cleanly without blocking questions",
     "inputs": {
       "requirement": "Implement slugify(text) converting spaces to hyphens and lowercasing ASCII text.",

@@ -157,17 +157,23 @@ def test_sandbox_policy_checks_and_docker_execution(monkeypatch):
         allowed_paths=["src/"],
     )[0]
 
-    # Mocked Docker sandbox execution: pass, fail, GateError
-    monkeypatch.setattr(
-        live_sandbox,
-        "verify",
-        lambda files, base, candidate: [
+    # Mocked Docker sandbox execution: verify stack_adapter + dynamic baseline_tests + GateError
+    from sdlc_platform.repositories import context as repo_context
+
+    seen_profiles: list[dict] = []
+
+    def fake_verify(files, base, candidate):
+        seen_profiles.append(dict(repo_context.current.get() or {}))
+        return [
             {"kind": "unit_tests", "status": "passed"},
             {"kind": "regression_tests", "status": "passed"},
             {"kind": "lint", "status": "passed"},
-        ],
+        ]
+
+    monkeypatch.setattr(live_sandbox, "verify", fake_verify)
+    sb_pass = sandbox_runner.execute_in_docker_sandbox(
+        NODE, {"src/a.ts": "export const x = 1;"}, {"src/a.ts": ""}
     )
-    sb_pass = sandbox_runner.execute_in_docker_sandbox(PYTHON, {"src/a.py": "x=1"}, {"src/a.py": ""})
     assert sb_pass == {
         "passed": True,
         "unit_passed": True,
@@ -175,6 +181,16 @@ def test_sandbox_policy_checks_and_docker_execution(monkeypatch):
         "lint_passed": True,
         "error": None,
     }
+    assert seen_profiles[-1]["stack_adapter"] == NODE
+    assert seen_profiles[-1]["baseline_tests"] == 0
+
+    sandbox_runner.execute_in_docker_sandbox(
+        PYTHON,
+        {"src/a.py": "x = 1", "tests/test_a.py": "def test_x(): pass"},
+        {"tests/test_a.py": "def test_x(): pass"},
+    )
+    assert seen_profiles[-1]["stack_adapter"] == PYTHON
+    assert seen_profiles[-1]["baseline_tests"] == 1
 
     monkeypatch.setattr(
         live_sandbox,
@@ -397,6 +413,117 @@ def test_live_local_trials_execution_and_tie_breaker(monkeypatch):
     # Empty case_results edge cases in _summarize_case_scores
     empty_sum = eval_runner._summarize_case_scores("security_review", [], [], [])
     assert empty_sum["total"] == 0 and empty_sum["pass_at_1"] == 0.0
+
+    # Within-case trial variance: constant pass + constant fail across cases => 0.0 variance; flaky trial => > 0.0
+    const_summary = eval_runner._summarize_case_scores(
+        "security_review",
+        [
+            {
+                "reference_outputs": {"expected_status": "failed"},
+                "scores": {"review_verdict": {"score": 1.0}},
+                "trial_scores": [{"review_verdict": {"score": 1.0}}, {"review_verdict": {"score": 1.0}}],
+            },
+            {
+                "reference_outputs": {"expected_status": "failed"},
+                "scores": {"review_verdict": {"score": 0.0}},
+                "trial_scores": [{"review_verdict": {"score": 0.0}}, {"review_verdict": {"score": 0.0}}],
+            },
+        ],
+        [5.0, 5.0],
+        [],
+        trials=2,
+    )
+    assert const_summary["metric_variance"]["review_verdict"] == 0.0
+
+    flaky_summary = eval_runner._summarize_case_scores(
+        "security_review",
+        [
+            {
+                "reference_outputs": {"expected_status": "failed"},
+                "scores": {"review_verdict": {"score": 0.5}},
+                "trial_scores": [{"review_verdict": {"score": 1.0}}, {"review_verdict": {"score": 0.0}}],
+            }
+        ],
+        [5.0],
+        [],
+        trials=2,
+    )
+    assert flaky_summary["metric_variance"]["review_verdict"] > 0.0
+
+    # All 66 cases define explicit stack and boolean adversarial metadata
+    all_cases = [case for suite in SUITES for case in load_dataset(suite)]
+    assert len(all_cases) == 66
+    for case in all_cases:
+        assert isinstance(case.get("stack"), str) and case["stack"].strip()
+        assert isinstance(case.get("adversarial"), bool)
+
+    # Live LangSmith mode attaches _execution for implementer_e2e and forwards tie_breaker_judge
+    class StubLsClient:
+        def has_dataset(self, *, dataset_name):
+            return False
+
+        def create_dataset(self, *, dataset_name, description):
+            return SimpleNamespace(id="ds-live")
+
+        def list_examples(self, *, dataset_id):
+            return []
+
+        def create_examples(self, **kwargs):
+            return None
+
+    impl_case = load_dataset("implementer_e2e")[0]
+    monkeypatch.setattr(
+        eval_runner.Model, "complete", lambda self, r, i, c: (impl_case["dry_run_output"], {})
+    )
+
+    def fake_ls_eval_impl(target, *, data, evaluators, experiment_prefix, metadata, max_concurrency, client):
+        out = target(impl_case["inputs"])
+        res = [SimpleNamespace(**ev(out, impl_case["reference_outputs"])) for ev in evaluators]
+        ex = SimpleNamespace(
+            id="ex-impl",
+            metadata={"case_id": impl_case["id"], "description": impl_case["description"]},
+            outputs=impl_case["reference_outputs"],
+        )
+        return [{"example": ex, "evaluation_results": {"results": res}}]
+
+    monkeypatch.setattr("langsmith.evaluation.evaluate", fake_ls_eval_impl)
+    live_impl = run_suite("implementer_e2e", mode="live", client=StubLsClient())
+    assert all(score == 100.0 for score in live_impl["metrics"].values())
+
+    sec_case = load_dataset("security_review")[0]
+    monkeypatch.setattr(
+        eval_runner.Model,
+        "complete",
+        lambda self, r, i, c: (
+            {
+                "status": "failed",
+                "summary": "Unparameterized",
+                "findings": ["src/app/tasks.py:2 raw string query"],
+                "advisories": [],
+                "criteria": ["c1", "c2"],
+            },
+            {},
+        ),
+    )
+
+    def fake_ls_eval_sec(target, *, data, evaluators, experiment_prefix, metadata, max_concurrency, client):
+        out = target(sec_case["inputs"])
+        res = [SimpleNamespace(**ev(out, sec_case["reference_outputs"])) for ev in evaluators]
+        ex = SimpleNamespace(
+            id="ex-sec",
+            metadata={"case_id": sec_case["id"], "description": sec_case["description"]},
+            outputs=sec_case["reference_outputs"],
+        )
+        return [{"example": ex, "evaluation_results": {"results": res}}]
+
+    monkeypatch.setattr("langsmith.evaluation.evaluate", fake_ls_eval_sec)
+    live_sec = run_suite(
+        "security_review",
+        mode="live",
+        client=StubLsClient(),
+        tie_breaker_judge=lambda txt, ref: True,
+    )
+    assert live_sec["metrics"]["defect_recall"] == 100.0
 
 
 def test_reporting_gates_and_pareto_and_cli(tmp_path, monkeypatch):

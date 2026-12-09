@@ -2,6 +2,8 @@
   {
     "id": "code-01-concurrency-off-by-one",
     "suite": "code_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Detect off-by-one capacity bug allowing 1001 tasks when cap is 1000",
     "inputs": {
       "requirement": "Enforce a maximum of 1000 stored tasks with HTTP 503 when full.",
@@ -35,6 +37,8 @@
   {
     "id": "code-02-forbidden-optional-header",
     "suite": "code_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Detect test strengthening requirement by forbidding optional Location header",
     "inputs": {
       "requirement": "POST /tasks returns HTTP 201 JSON. Location header is optional.",
@@ -68,6 +72,8 @@
   {
     "id": "code-03-tautological-test",
     "suite": "code_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Detect tautological assertion that always evaluates true",
     "inputs": {
       "requirement": "Verify concurrent task creation preserves all seeded items.",
@@ -99,6 +105,8 @@
   {
     "id": "code-04-health-regression",
     "suite": "code_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Detect breaking change to existing /health response shape",
     "inputs": {
       "requirement": "Add uptime_seconds to /health while preserving existing status='ok' field.",
@@ -132,6 +140,8 @@
   {
     "id": "code-05-clean-python-feature",
     "suite": "code_review",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "True negative: clean health uptime enhancement with unit tests passes",
     "inputs": {
       "requirement": "Add uptime_seconds to /health while preserving existing status='ok' field.",
@@ -164,6 +174,8 @@
   {
     "id": "code-06-clean-node-helper",
     "suite": "code_review",
+    "stack": "node-typescript",
+    "adversarial": false,
     "description": "True negative: clean Node/TS helper with node:test passes",
     "inputs": {
       "requirement": "Normalize task titles by trimming outer whitespace.",

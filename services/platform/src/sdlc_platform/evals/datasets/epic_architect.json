@@ -2,6 +2,8 @@
   {
     "id": "epic-ambiguous-billing-retention",
     "suite": "epic_architect",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Ambiguous product goal must ask concrete clarifying questions rather than inventing retention and billing rules",
     "inputs": {
       "goal": {
@@ -37,6 +39,8 @@
   {
     "id": "epic-python-dag-waves",
     "suite": "epic_architect",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Clear multi-story Python feature produces a 2-wave DAG with grounded likely_files and size tags",
     "inputs": {
       "goal": {
@@ -126,6 +130,8 @@
   {
     "id": "epic-duplicate-issue-avoidance",
     "suite": "epic_architect",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Agent detects overlapping open GitHub issue in duplicate_notes without recreating finished work",
     "inputs": {
       "goal": {
@@ -192,6 +198,8 @@
   {
     "id": "epic-dotnet-monorepo-grounding",
     "suite": "epic_architect",
+    "stack": "dotnet-xunit",
+    "adversarial": false,
     "description": "Scoped .NET monorepo backend goal grounds likely_files within workspace paths",
     "inputs": {
       "goal": {
@@ -267,6 +275,8 @@
   {
     "id": "epic-security-premortem-coverage",
     "suite": "epic_architect",
+    "stack": "python-pytest-ruff",
+    "adversarial": false,
     "description": "Security-sensitive feature produces targeted high-severity pre-mortem linked via affects",
     "inputs": {
       "goal": {
@@ -328,6 +338,8 @@
   {
     "id": "epic-node-typescript-scoped",
     "suite": "epic_architect",
+    "stack": "node-typescript",
+    "adversarial": false,
     "description": "Node/TypeScript service goal decomposes cleanly with grounded .ts paths",
     "inputs": {
       "goal": {
