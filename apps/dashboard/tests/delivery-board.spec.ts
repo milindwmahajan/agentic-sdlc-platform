@@ -197,18 +197,40 @@ test('stopped pre-PR live run supports confirmed retry attempt and links existin
  await expect(page.getByText('Ticket live-retry-target')).toBeVisible();
 });
 test('expand all columns, compact cards, completed-column cap, and wide layout work cleanly',async({page})=>{
- const state={runs:Array.from({length:9},(_,i)=>run(`exp-${i}`,'pr_merged',{pr:{number:i+1,url:`https://github.com/o/r/pull/${i+1}`}})),items:[]};
+ const isDesktop=page.viewportSize()!.width>860;
+ if(isDesktop)await page.setViewportSize({width:1280,height:680});
+ const state={runs:Array.from({length:9},(_,i)=>run(`exp-${i}`,'pr_merged',{title:`[Pilot 0${i+1}] Delete a task and release its capacity slot cleanly`,pr:{number:i+1,url:`https://github.com/o/r/pull/${i+1}`}})),items:[]};
  await open(page,state);
  const doneCol=page.getByRole('region',{name:'Done · Merged',exact:true});
- await expect(doneCol.locator('.board-card')).toHaveCount(5);
- if(page.viewportSize()!.width>860){
-  const hasVScroll=await doneCol.locator('.board-column-cards').evaluate(el=>el.scrollHeight>el.clientHeight+2);
-  expect(hasVScroll).toBe(false);
+ await expect(doneCol.locator('.board-card')).toHaveCount(4);
+ const moreBtn=doneCol.getByRole('button',{name:'Show all 9 (+5 older)'});
+ await expect(moreBtn).toBeVisible();
+ const doneCards=doneCol.locator('.board-column-cards');
+ const metaY=await doneCol.locator('.board-done-meta').first().evaluate(el=>{
+  const s=el.querySelector('.board-state-done')!;
+  const t=el.querySelector('small')!;
+  const sr=s.getBoundingClientRect(),tr=t.getBoundingClientRect();
+  return {diff:Math.abs((sr.top+sr.height/2)-(tr.top+tr.height/2)),color:getComputedStyle(s).color};
+ });
+ expect(metaY.diff).toBeLessThanOrEqual(4);
+ if(isDesktop){
+  const fits=await doneCards.evaluate(el=>el.scrollHeight<=el.clientHeight);
+  expect(fits).toBe(true);
+  const visibleWithoutScroll=await doneCol.evaluate(col=>{
+   const cards=col.querySelector('.board-column-cards')!.getBoundingClientRect();
+   const btn=col.querySelector('.board-col-more')!.getBoundingClientRect();
+   return btn.bottom<=cards.bottom+1;
+  });
+  expect(visibleWithoutScroll).toBe(true);
  }
- await doneCol.getByRole('button',{name:'Show all 9 (+4 older)'}).click();
+ await moreBtn.click();
  await expect(doneCol.locator('.board-card')).toHaveCount(9);
- await doneCol.getByRole('button',{name:'Show latest 5'}).click();
- await expect(doneCol.locator('.board-card')).toHaveCount(5);
+ await doneCol.getByRole('button',{name:'Show latest 4'}).click();
+ await expect(doneCol.locator('.board-card')).toHaveCount(4);
+ if(isDesktop){
+  const fitsAfter=await doneCards.evaluate(el=>el.scrollHeight<=el.clientHeight);
+  expect(fitsAfter).toBe(true);
+ }
  await expect(page.locator('.delivery-board')).not.toHaveClass(/board-expanded/);
  await page.getByLabel('Compact cards').check();
  await expect(page.locator('.delivery-board')).toHaveClass(/board-compact/);
