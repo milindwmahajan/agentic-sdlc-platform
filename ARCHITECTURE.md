@@ -278,6 +278,5 @@ and outputs, retaining role, model, token usage, latency and status) and `off`. 
 emit an allowlisted `langsmith_trace_failed` diagnostic event and never block runs or trigger paid retries.
 
 Prompt instructions live in the versioned registry `live/prompts.py` (`python-v26-commit-context` / `epic_architect` `v2`) with SHA-256 digests and optional
-explicit CLI sync to LangSmith Prompt Hub. Offline seeded-defect and planner benchmarks in `sdlc_platform.evals`
-(`scripts/run_evals.py`, covering `security_review`, `code_review`, `planner_quality`, and `epic_architect`) support zero-cost `--mode dry-run` verification and `--mode live` cross-model
-experiments via `langsmith.evaluation.evaluate()`. See [LangSmith observability and evals](docs/langsmith-observability-and-evals.md).
+explicit CLI sync to LangSmith Prompt Hub. Offline seeded-defect, planning, and sandbox execution benchmarks in `sdlc_platform.evals`
+(`scripts/run_evals.py`, covering **66 curated multi-stack & adversarial cases across 7 suites**: `security_review`, `code_review`, `planner_quality`, `epic_architect`, `implementer_e2e`, `test_author_mutation`, and `repair_loop`) support zero-cost `--mode dry-run` CI gating, `--mode live-local` multi-trial `pass@1`/`pass^k` + Cost/Quality/Latency Pareto benchmarking, `--mode live` experiments via `langsmith.evaluation.evaluate()`, and sanitized production failure harvesting (`scripts/harvest_eval_case.py`). See [LangSmith observability and evals](docs/langsmith-observability-and-evals.md).

@@ -6,7 +6,30 @@ Compatible **Python** (`pytest` + Ruff), **Node/TypeScript** (`node:test`, `node
 **Human plan approval is required by default (`manual`), with opt-in `auto_when_clear` policy for zero-question plans. Merge is always manual.** Creating or editing a ticket never authorizes paid model work.
 Automatic planning requires explicit intake opt-in, the configured label, and deterministic readiness checks.
 
+| Verification Pillar | Measured Baseline |
+|---|---|
+| **Backend & Workflow Suite** | `536` pytest tests passing at **`100.00%` statement coverage** (`7,178` statements, `0` missed across `74` modules) |
+| **UI End-to-End & Accessibility** | `177` Playwright desktop + mobile E2E tests (visual, keyboard navigation, WCAG AA contrast) |
+| **AI Eval Platform (7 Suites)** | `66` multi-stack & adversarial cases (`100.0%` dry-run pass, `0.0%` FPR, `0.0%` prompt-injection bypass) |
+| **Security & Repo Hygiene** | `--network none` non-root Docker sandboxes, `0` secret findings across `464` historical git blobs & tracked tree |
+
 ![SDLC Studio Architecture](docs/diagrams/sdlc-studio-architecture.png)
+
+## Visual Tour
+
+### Live Delivery Board & Inline PR Evidence
+Track every ticket and run attempt across 8 delivery stages with compact/full-board modes, capped completed-run views, and an interactive PR evidence & transition timeline drawer (`PR #N`, local verification check counts, head/base SHAs, and bounded recovery controls).
+
+| Delivery Board | PR Verification & Evidence Drawer |
+|---|---|
+| ![Delivery Board](docs/screenshots/delivery-board.png) | ![PR Evidence Drawer](docs/screenshots/pr-evidence.png) |
+
+### Executive Analytics v2 & Grounded Epic Planning
+Monitor delivery funnels, 4-stage P50/P90 cycle & human-wait timing, verification failure taxonomies, and per-role token economics — alongside repository-grounded Epic AI decomposition, dependency waves, and pre-mortem risk propagation.
+
+| Executive Analytics v2 | Epics & Execution Queue |
+|---|---|
+| ![Executive Analytics v2](docs/screenshots/analytics-v2.png) | ![Epics & Queue](docs/screenshots/epics-queue.png) |
 
 ## Why SDLC Studio?
 
@@ -14,9 +37,9 @@ Automatic planning requires explicit intake opt-in, the configured label, and de
 - **Backlog & GitHub Ticket Intake**: Clarify and approve individual tickets with deterministic readiness gates before handing off to SDLC or publishing to GitHub Issues.
 - **Plan Discussion, Self-Repair & 1-Click Retry**: Review generated implementation plans, ask questions, and approve exact plan digests before code generation starts (`manual` default, opt-in `auto_when_clear` when zero blocking questions); bounded `live_repair` handles failing sandbox checks and 1 bounded non-security `code_review` repair cycle before failing closed, with 1-click pre-PR retry preserving approved ticket revisions.
 - **Isolated Multi-Stack Sandboxes**: Run candidate tests and linters in non-root Docker containers with no network, no credentials, and no Docker socket access across Python, Node/TypeScript, `.NET 8/9`, `Java 21 + Maven`, and `Angular` (with monorepo `workspace_root` scoping).
-- **Multi-Provider Model Control**: Configure OpenAI, Anthropic (Claude), Google Gemini (with native `responseSchema` enforcement), or OpenAI-compatible endpoints (Ollama, OpenRouter, vLLM, Groq) per agent role with role-fitness guidance; discover/register custom models in **Model configuration** and update keys anytime via `uv run python scripts/configure_models.py` without restarting containers or exposing keys to the browser or API.
-- **Observability, Evals & Quality Gates**: Evaluates prompts through deterministic offline eval suites (`security_review`, `code_review`, `planner_quality`, `epic_architect` via `scripts/run_evals.py`), emits scrubbed LangSmith hierarchical traces + outcome feedback signals ([observability guide](docs/langsmith-observability-and-evals.md), [eval roadmap](docs/eval-roadmap.md)), enforces 100% Python statement coverage (`--cov-fail-under=100`), Playwright desktop/mobile + WCAG AA contrast tests, and automated secret auditing (`scripts/audit_secrets.py`).
-- **Live Delivery Board, Analytics & Quick Switcher**: Track runs (and pending epics) from backlog to manual PR merge with color-coded semantic sticky-note cards, inspect cycle time / verification rates / token telemetry, and jump anywhere with `Cmd/Ctrl + K`.
+- **Multi-Provider Model Control**: Configure OpenAI, Anthropic (Claude), Google Gemini (with native `responseSchema` enforcement), or OpenAI-compatible endpoints (Ollama, vLLM, OpenRouter, LiteLLM) per agent role; discover/register custom models in **Model configuration** and update keys anytime via `uv run python scripts/configure_models.py` without restarting containers or exposing keys to the browser or API.
+- **7-Suite Multi-Stack Eval Platform & Closed-Loop Flywheel**: Benchmark `security_review`, `code_review`, `planner_quality`, `epic_architect`, `implementer_e2e`, `test_author_mutation`, and `repair_loop` (`66` curated Python, Node/TS, `.NET 8`, Java 21, Angular, monorepo, and prompt-injection cases) with `--mode dry-run` CI gates, `--mode live-local` multi-trial `pass@1` / `pass^k`, baseline regression gating, Cost/Quality/Latency Pareto tables, scrubbed LangSmith hierarchical traces, and a closed-loop failure harvester (`scripts/harvest_eval_case.py`).
+- **Executive Analytics v2 & Quick Switcher**: Track delivery throughput, 4-stage P50/P90 cycle/human-wait times, failure root-cause taxonomy, provider-reported token/USD economics, model scorecards, CSV/JSON report exports, and instant workspace navigation (`Cmd/Ctrl + K`).
 
 ## 3-Step Local Quickstart (Free Simulation Mode)
 
@@ -35,7 +58,7 @@ docker compose up --build -d --wait
 - [Product workflow](docs/product-workflow.md): approval, intake, execution and recovery behavior.
 - [Repository onboarding](docs/repository-onboarding.md): supported Python, Node/TypeScript, .NET, Java, Angular runtimes and Repo Doctor.
 - [Enterprise stacks roadmap](docs/enterprise-stacks-roadmap.md): stack adapters, monorepo scoping, and conformance contracts.
-- [LangSmith observability and evals](docs/langsmith-observability-and-evals.md): scrubbed tracing, online feedback, and offline eval suites (plus [eval roadmap](docs/eval-roadmap.md)).
+- [LangSmith observability and evals](docs/langsmith-observability-and-evals.md): scrubbed tracing, online feedback, 66-case eval suites, Pareto reporting, and failure harvesting ([eval roadmap](docs/eval-roadmap.md)).
 - [Operations and retrieval](docs/operations-and-context.md): context provenance, health and recovery.
 - [Dashboard design system](docs/milestone-6-design-system.md): navigation, light/dark themes and visual validation.
 - [Operator governance](ARCHITECTURE.md#operator-authentication-and-audit-exports-milestone-7): optional token sessions, actor attribution and verifiable evidence exports.
@@ -55,10 +78,14 @@ another repository that fits the supported runtime.
 
 ```sh
 uv sync --frozen
+uv run python scripts/audit_secrets.py
 uv run ruff check .
 uv run ruff format --check .
+uv run python scripts/run_evals.py --suite all --mode dry-run
+
 # Point this only at a disposable pgvector PostgreSQL database; tests truncate tables.
-TICKET_TEST_DATABASE_URL=postgresql://... uv run pytest -q
+TICKET_TEST_DATABASE_URL=postgresql://... uv run pytest --cov=sdlc_platform --cov-report=term-missing:skip-covered --cov-fail-under=100 -q
+
 cd apps/dashboard
 npm ci
 npm run build
@@ -82,9 +109,8 @@ ARCHITECTURE and the latest validation report describe the current implementatio
 Follow tickets and run attempts in the **Delivery Board**, with automatic state updates, blockers,
 transition history and a clearly labelled simulation view. See the [board walkthrough](QUICKSTART.md#follow-delivery-on-the-board).
 
-**Analytics** provides repository- and mode-filtered delivery, recorded wait times, verification/repair
-outcomes and provider-reported usage. The Delivery Board now supports inline human gates and an explicit
-historical-attempt filter. See [product workflow](docs/product-workflow.md#repository-scoped-board-inline-gates-and-analytics)
+**Analytics** provides repository- and mode-filtered delivery throughput, recorded 4-stage wait times,
+verification/repair failure taxonomies, and provider-reported token/cost economics. The Delivery Board supports inline human gates, completed-run capping, and historical-attempt filtering. See [product workflow](docs/product-workflow.md#repository-scoped-board-inline-gates-and-analytics)
 for metric definitions and safety boundaries.
 
 ### Epic planning and execution queue
