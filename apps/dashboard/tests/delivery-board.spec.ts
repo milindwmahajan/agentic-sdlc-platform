@@ -200,11 +200,15 @@ test('expand all columns, compact cards, completed-column cap, and wide layout w
  const state={runs:Array.from({length:9},(_,i)=>run(`exp-${i}`,'pr_merged',{pr:{number:i+1,url:`https://github.com/o/r/pull/${i+1}`}})),items:[]};
  await open(page,state);
  const doneCol=page.getByRole('region',{name:'Done · Merged',exact:true});
- await expect(doneCol.locator('.board-card')).toHaveCount(6);
- await doneCol.getByRole('button',{name:'Show all 9 (+3 older)'}).click();
+ await expect(doneCol.locator('.board-card')).toHaveCount(5);
+ if(page.viewportSize()!.width>860){
+  const hasVScroll=await doneCol.locator('.board-column-cards').evaluate(el=>el.scrollHeight>el.clientHeight+2);
+  expect(hasVScroll).toBe(false);
+ }
+ await doneCol.getByRole('button',{name:'Show all 9 (+4 older)'}).click();
  await expect(doneCol.locator('.board-card')).toHaveCount(9);
- await doneCol.getByRole('button',{name:'Show latest 6'}).click();
- await expect(doneCol.locator('.board-card')).toHaveCount(6);
+ await doneCol.getByRole('button',{name:'Show latest 5'}).click();
+ await expect(doneCol.locator('.board-card')).toHaveCount(5);
  await expect(page.locator('.delivery-board')).not.toHaveClass(/board-expanded/);
  await page.getByLabel('Compact cards').check();
  await expect(page.locator('.delivery-board')).toHaveClass(/board-compact/);

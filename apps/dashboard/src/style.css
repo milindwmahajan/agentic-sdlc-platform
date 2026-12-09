@@ -341,9 +341,11 @@ fieldset:disabled .select-control select {cursor:not-allowed;opacity:.65;backgro
 .board-layout {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;}
 .board-layout.with-history {grid-template-columns:minmax(0,1fr) 360px;}
 .delivery-board {align-items:stretch;padding:0 0 12px;scrollbar-width:auto;scrollbar-color:var(--subtle) var(--surface-raised);}
+.delivery-board:focus:not(:focus-visible),.board-column-cards:focus:not(:focus-visible) {outline:none;}
+.delivery-board:focus-visible,.board-column-cards:focus-visible {outline:2px solid var(--primary);outline-offset:2px;}
 .board-column {display:flex;flex-direction:column;flex:1 0 250px;height:clamp(460px,72vh,960px);max-height:none;min-height:0;padding:0;overflow:hidden;}
 .board-column h3 {flex-shrink:0;min-height:54px;align-items:center;margin:0;padding:14px 12px;border-bottom:1px solid var(--border);background:var(--surface-raised);}
-.board-column-cards {overflow-y:auto;overscroll-behavior-y:contain;scrollbar-gutter:stable;min-height:0;padding:12px;flex:1;}
+.board-column-cards {overflow-y:auto;overscroll-behavior-y:contain;scrollbar-gutter:stable;scrollbar-width:thin;min-height:0;padding:10px 12px;flex:1;}
 .delivery-board.board-expanded {align-items:stretch;}
 .delivery-board.board-expanded .board-column {height:auto;max-height:none;overflow:visible;}
 .delivery-board.board-expanded .board-column-cards {overflow:visible;flex:none;}
@@ -351,7 +353,7 @@ fieldset:disabled .select-control select {cursor:not-allowed;opacity:.65;backgro
 .delivery-board.board-compact .board-card p,.delivery-board.board-compact .board-card small {display:none;}
 .delivery-board.board-compact .board-card strong {font-size:13px;line-height:1.3;}
 .board-col-more {width:100%;margin-top:4px;font-size:11px;min-height:32px;padding:6px 10px;}
-.board-card {gap:7px;padding:12px;}
+.board-card {gap:5px;padding:10px 12px;margin-bottom:8px;}
 .board-card p {-webkit-line-clamp:2;}
 .board-card strong {font-size:14px;}
 .board-card[aria-pressed="true"] {outline:2px solid var(--primary);outline-offset:-2px;background:var(--brand-soft);}
