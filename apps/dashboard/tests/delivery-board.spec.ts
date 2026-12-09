@@ -62,7 +62,7 @@ test('board stale connection, themes, keyboard access and simulation creation',a
  }
  await card.focus();await page.keyboard.press('Enter');await expect(page.getByRole('region',{name:'Ticket transition history'})).toBeVisible();
  state.fail=true;await expect(page.getByText('Updates disconnected · displayed run data may be stale')).toBeVisible();
- await page.getByRole('button',{name:'Create simulation for demo'}).click();
+ await page.getByRole('button',{name:'+ New simulation'}).click();
  await expect(page.getByRole('button',{name:'Create simulation',exact:true})).toBeVisible();
 });
 
