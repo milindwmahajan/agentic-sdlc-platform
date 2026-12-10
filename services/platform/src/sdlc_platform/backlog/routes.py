@@ -1,9 +1,9 @@
 import asyncio
 import os
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from . import store
@@ -48,8 +48,12 @@ async def safe(fn, *args):
 
 
 @router.get("")
-async def listing():
-    value = await asyncio.to_thread(store.listing)
+async def listing(
+    q: Annotated[str, Query(max_length=200)] = "",
+    cursor: Annotated[str | None, Query(max_length=2000)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 200,
+):
+    value = await safe(store.listing, q, cursor, limit)
     latest = next((j["status"] for j in value["jobs"] if j["kind"] == "publish"), None)
     capability = {"forbidden": "issues_write_required", "completed": "write_observed"}.get(
         latest, "not_verified"
@@ -101,3 +105,12 @@ async def handoff(item_id: str, body: Handoff):
 @router.post("/jobs/{job_id}/reconcile", status_code=202)
 async def reconcile(job_id: str):
     return await safe(store.reconcile_request, job_id)
+
+
+@router.get("/{item_id}")
+async def get_item(item_id: str):
+    from .dependencies import with_delivery
+    from .models import check
+
+    item = await safe(store.get, item_id)
+    return (await safe(with_delivery, [{**item, "readiness": check(item)}]))[0]

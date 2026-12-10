@@ -27,7 +27,6 @@ from .storage import (
     get_snapshot,
     list_model_endpoints,
     list_snapshots,
-    reserve_live_run,
     runner_health,
     save_custom_model,
     save_merge_policy,
@@ -242,7 +241,7 @@ async def local_only(request: Request, call_next):
 
         selected_repository = PILOT
     if selected_repository and not request.url.path.startswith(
-        ("/api/webhooks/", "/v1/webhooks/", "/v1/auth/", "/v1/repositories", "/v1/operations", "/v1/health")
+        ("/api/webhooks/", "/v1/webhooks/", "/v1/auth/", "/v1/repositories", "/v1/health")
     ):
         try:
             selected_profile = await asyncio.to_thread(repository_execution, selected_repository)
@@ -500,6 +499,8 @@ async def update_merge_policy(body: MergePolicyUpdate, request: Request):
 
 @app.post("/v1/live/runs", status_code=202)
 async def create_live(body: LiveRequirement, request: Request, idempotency_key: Annotated[UUID, Header()]):
+    if os.environ.get("SDLC_MODE") != "hybrid":
+        raise HTTPException(503, "Live execution is disabled")
     if body.issue_number:
         from .tickets.routes import broker
 
@@ -522,7 +523,25 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
     if existing:
         if existing["request_digest"] != digest(data):
             raise HTTPException(409, "Idempotency key belongs to different input")
+        from . import dispatch as direct_dispatch
+
+        await direct_dispatch.dispatch_one(request.app.state.temporal, run_id)
+        intent = await asyncio.to_thread(direct_dispatch.get, run_id)
+        if intent and intent["status"] == "conflict":
+            raise HTTPException(409, intent["reason"])
         return {"id": run_id, "mode": "live"}
+    from . import dispatch as direct_dispatch
+
+    intent = await asyncio.to_thread(direct_dispatch.get, run_id)
+    if intent:
+        if intent["request_digest"] != digest(data):
+            raise HTTPException(409, "Idempotency key belongs to different input")
+        await direct_dispatch.dispatch_one(request.app.state.temporal, run_id)
+        return {
+            "id": run_id,
+            "mode": "live",
+            "dispatch_status": (await asyncio.to_thread(direct_dispatch.get, run_id))["status"],
+        }
     state = await asyncio.to_thread(_effective_live_state, await live_status())
     if not state["ready"]:
         raise HTTPException(503, state["reason"])
@@ -542,34 +561,19 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
         dispatch["_merge_policy"] = (
             policy if data["merge_mode"] == "repository_default" else {**policy, "mode": "manual"}
         )
-    client = request.app.state.temporal
-    # Reserve before dispatch: only one active pilot run, including the dispatch window.
-    if not await asyncio.to_thread(reserve_live_run, run_id, digest(data)):
-        raise HTTPException(409, "Another live run owns this repository. Finish or cancel it first.")
-    try:
-        await client.start_workflow(
-            "LiveWorkflow",
-            dispatch,
-            id=run_id,
-            task_queue="sdlc-live",
-            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-        )
-    except WorkflowAlreadyStartedError:
-        handle = client.get_workflow_handle(run_id)
-        description = await handle.describe()
-        current = (
-            await handle.result()
-            if description.status == WorkflowExecutionStatus.COMPLETED
-            else await handle.query("snapshot")
-        )
-        if not current or current["request_digest"] != digest(data):
-            raise HTTPException(409, "Run is initializing or key belongs to different input")
-        if description.status == WorkflowExecutionStatus.COMPLETED:
-            # Replayed create after completion must not leave a newly reserved slot behind.
-            from .storage import save_snapshot
+    from . import dispatch as direct_dispatch
 
-            await asyncio.to_thread(save_snapshot, current)
-    return {"id": run_id, "mode": "live"}
+    try:
+        queued = await asyncio.to_thread(direct_dispatch.enqueue, run_id, digest(data), dispatch)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if not queued:
+        raise HTTPException(409, "Another live run owns this repository. Finish or cancel it first.")
+    await direct_dispatch.dispatch_one(request.app.state.temporal, run_id)
+    intent = await asyncio.to_thread(direct_dispatch.get, run_id)
+    if intent["status"] == "conflict":
+        raise HTTPException(409, intent["reason"])
+    return {"id": run_id, "mode": "live", "dispatch_status": intent["status"]}
 
 
 @app.get("/v1/runs")
@@ -639,7 +643,11 @@ async def get_run(run_id: str, request: Request):
     except RPCError as exc:
         if exc.status == RPCStatusCode.NOT_FOUND:
             archived = await asyncio.to_thread(get_snapshot, run_id)
-            if archived and archived.get("recovery_of") and archived["state"] == "queued":
+            if (
+                archived
+                and (archived.get("recovery_of") or archived.get("dispatch_status"))
+                and archived["state"] == "queued"
+            ):
                 return {**archived, "workflow_status": "queued"}
             if archived and archived.get("state") in _TERMINAL_SNAPSHOT_STATES:
                 state = await asyncio.to_thread(lambda: trace_overlay(pr_overlay(archived)))

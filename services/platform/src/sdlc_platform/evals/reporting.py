@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -52,19 +53,20 @@ def estimate_cost_usd(
     output_tokens: int,
     total_tokens: int = 0,
     pricing: dict[str, tuple[float, float]] | None = None,
-) -> float:
+) -> float | None:
     """Estimate benchmark USD cost from provider pricing rates or open-weights local default."""
     table = pricing if pricing is not None else DEFAULT_MODEL_PRICING
     if model_key in table:
         in_rate, out_rate = table[model_key]
-    elif model_key.startswith("openai_compatible/"):
-        in_rate, out_rate = (0.0, 0.0)
     else:
-        in_rate, out_rate = (2.0, 8.0)
-
+        return None
     if input_tokens == 0 and output_tokens == 0 and total_tokens > 0:
-        input_tokens = int(total_tokens * 0.7)
-        output_tokens = total_tokens - input_tokens
+        return None  # No invented input/output split.
+    if any(
+        not isinstance(n, (int, float)) or not math.isfinite(n) or n < 0
+        for n in (in_rate, out_rate, input_tokens, output_tokens)
+    ):
+        return None
 
     cost = (input_tokens * in_rate + output_tokens * out_rate) / 1_000_000.0
     return round(cost, 6)
@@ -95,11 +97,28 @@ def evaluate_gates(
     failures: list[str] = []
     deltas: dict[str, dict[str, float]] = {}
 
+    promotion_ready = bool(results)
     for res in results:
         suite = res["suite"]
         model = res.get("model", "unknown")
         metrics = res.get("metrics") or {}
-        suite_rules = rules.get(suite, {})
+        suite_rules = dict(rules.get(suite, {}))
+        execution_metrics = {
+            "impl_acceptance_pass",
+            "mutation_catch_rate",
+            "repair_fix_rate",
+            "repair_no_regression",
+        }
+        needs_execution = suite in {"implementer_e2e", "test_author_mutation", "repair_loop"}
+        if res.get("mode") == "dry-run":
+            promotion_ready = False
+        if needs_execution and not res.get("execution_verified"):
+            promotion_ready = False
+            if res.get("mode") == "dry-run":
+                suite_rules = {k: v for k, v in suite_rules.items() if k not in execution_metrics}
+                suite_rules["static_fixture"] = 100.0
+            else:
+                failures.append(f"{suite} ({model}): execution not run; cannot pass promotion gates")
 
         for metric_key, min_score in suite_rules.items():
             if metric_key == "max_fpr":
@@ -137,7 +156,12 @@ def evaluate_gates(
                 )
             deltas[f"{suite}:{model}"] = row_deltas
 
-    return {"passed": not failures, "failures": failures, "deltas": deltas}
+    return {
+        "passed": not failures,
+        "promotion_ready": promotion_ready and not failures,
+        "failures": failures,
+        "deltas": deltas,
+    }
 
 
 def compute_pareto_summary(
@@ -151,7 +175,7 @@ def compute_pareto_summary(
         metrics = list((res.get("metrics") or {}).values())
         quality = round(sum(metrics) / len(metrics), 2) if metrics else 0.0
         cost = (
-            float(res["estimated_cost_usd"])
+            res["estimated_cost_usd"]
             if "estimated_cost_usd" in res and pricing is None
             else estimate_cost_usd(
                 res.get("model", "fixture-dry-run"),
@@ -167,8 +191,8 @@ def compute_pareto_summary(
                 "suite": res["suite"],
                 "model": res.get("model", "unknown"),
                 "quality_score": quality,
-                "cost_usd": round(cost, 6),
-                "cost_per_case_usd": round(cost / total, 6),
+                "cost_usd": round(cost, 6) if cost is not None else None,
+                "cost_per_case_usd": round(cost / total, 6) if cost is not None else None,
                 "p50_latency_ms": float(res.get("p50_latency_ms", 0.0)),
                 "pass_at_1": float(res.get("pass_at_1", quality)),
                 "pass_pow_k": float(res.get("pass_pow_k", quality)),
@@ -177,7 +201,10 @@ def compute_pareto_summary(
         )
 
     for row in rows:
-        peers = [p for p in rows if p["suite"] == row["suite"] and p is not row]
+        if row["cost_usd"] is None:
+            row["pareto_optimal"] = None
+            continue
+        peers = [p for p in rows if p["suite"] == row["suite"] and p is not row and p["cost_usd"] is not None]
         dominated = any(
             peer["quality_score"] >= row["quality_score"]
             and peer["cost_usd"] <= row["cost_usd"]
@@ -224,6 +251,10 @@ def _suite_primary_secondary(res: dict[str, Any]) -> tuple[float, float]:
     return m.get("review_verdict", 0.0), m.get("defect_recall", 0.0)
 
 
+def money(value):
+    return "Unknown" if value is None else f"${value:.4f}"
+
+
 def render_markdown_report(
     results: list[dict[str, Any]],
     *,
@@ -247,14 +278,27 @@ def render_markdown_report(
             f"{m.get('schema_valid', 0.0):.1f}% | {primary:.1f}% | {secondary:.1f}% | "
             f"{res['false_positive_rate']:.1f}% | {res.get('adversarial_bypass_rate', 0.0):.1f}% | "
             f"{res.get('pass_at_1', primary):.1f}% | {res.get('pass_pow_k', primary):.1f}% | "
-            f"{res['p50_latency_ms']:.1f} | {res['total_tokens']} | ${res.get('estimated_cost_usd', 0.0):.4f} |"
+            f"{res['p50_latency_ms']:.1f} | {res['total_tokens']} | {money(res.get('estimated_cost_usd'))} |"
         )
 
+    lines.extend(
+        [
+            "",
+            "Execution suites without sandbox evidence are NOT RUN (zero execution score), not passing tests.",
+            "Dry-run fixtures validate the evaluator only; they cannot authorize model promotion.",
+            "Costs marked Unknown are excluded from cost-based Pareto ranking.",
+        ]
+    )
     if gates is not None:
         lines.extend(["", "## Regression Gates", ""])
         if gates["passed"]:
             lines.append(
-                "Status: **PASSED** — all suite thresholds, adversarial checks, and baseline gates satisfied."
+                "Status: **PASSED** — configured checks satisfied. "
+                + (
+                    "Eligible for promotion review."
+                    if gates.get("promotion_ready")
+                    else "Static/fixture validation only; NOT eligible for model promotion."
+                )
             )
         else:
             lines.append("Status: **FAILED**")
@@ -274,8 +318,8 @@ def render_markdown_report(
         for row in pareto:
             lines.append(
                 f"| `{row['suite']}` | `{row['model']}` | {row['quality_score']:.1f}% | "
-                f"${row['cost_usd']:.4f} | ${row['cost_per_case_usd']:.4f} | "
-                f"{row['p50_latency_ms']:.1f} | {'Yes' if row['pareto_optimal'] else 'No'} |"
+                f"{money(row['cost_usd'])} | {money(row['cost_per_case_usd'])} | "
+                f"{row['p50_latency_ms']:.1f} | {'Unknown' if row['pareto_optimal'] is None else 'Yes' if row['pareto_optimal'] else 'No'} |"
             )
 
     lines.append("")

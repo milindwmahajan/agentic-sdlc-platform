@@ -144,6 +144,7 @@ def test_backlog_and_intake_are_repository_scoped_and_profiles_frozen():
 
 
 def test_api_registry_crud_and_default_repository_disable_gate(monkeypatch):
+    monkeypatch.setenv("SDLC_MODE", "hybrid")
     from fastapi.testclient import TestClient
     from sdlc_platform import api
 

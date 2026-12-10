@@ -208,12 +208,14 @@ def evaluate_implementer_candidate(
             list(ref.get("expected_code_markers", [])),
             list(ref.get("forbidden_patterns", [])),
         )
-        acceptance_ok = markers_ok
-        regression_ok = markers_ok
+        acceptance_ok = None
+        regression_ok = None
 
     return {
         **outputs,
         "_execution": {
+            "status": "executed" if execute_sandbox or sandbox_fn is not None else "not_run",
+            "static_markers_passed": None if execute_sandbox or sandbox_fn is not None else markers_ok,
             "policy_ok": True,
             "policy_violations": [],
             "acceptance_passed": acceptance_ok,
@@ -283,12 +285,14 @@ def evaluate_mutation_candidate(
             list(ref.get("expected_test_markers", [])),
             list(ref.get("forbidden_patterns", [])),
         )
-        buggy_failed = markers_ok
-        fixed_passed = markers_ok
+        buggy_failed = None
+        fixed_passed = None
 
     return {
         **outputs,
         "_execution": {
+            "status": "executed" if execute_sandbox or sandbox_fn is not None else "not_run",
+            "static_markers_passed": None if execute_sandbox or sandbox_fn is not None else markers_ok,
             "policy_ok": True,
             "policy_violations": [],
             "buggy_failed": buggy_failed,
@@ -360,12 +364,14 @@ def evaluate_repair_candidate(
             list(ref.get("expected_fix_markers", [])),
             list(ref.get("forbidden_patterns", [])),
         )
-        fix_passed = markers_ok
-        regression_passed = markers_ok
+        fix_passed = None
+        regression_passed = None
 
     return {
         **outputs,
         "_execution": {
+            "status": "executed" if execute_sandbox or sandbox_fn is not None else "not_run",
+            "static_markers_passed": None if execute_sandbox or sandbox_fn is not None else markers_ok,
             "policy_ok": True,
             "policy_violations": [],
             "repair_valid": True,

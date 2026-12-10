@@ -280,3 +280,10 @@ emit an allowlisted `langsmith_trace_failed` diagnostic event and never block ru
 Prompt instructions live in the versioned registry `live/prompts.py` (`python-v26-commit-context` / `epic_architect` `v2`) with SHA-256 digests and optional
 explicit CLI sync to LangSmith Prompt Hub. Offline seeded-defect, planning, and sandbox execution benchmarks in `sdlc_platform.evals`
 (`scripts/run_evals.py`, covering **66 curated multi-stack & adversarial cases across 7 suites**: `security_review`, `code_review`, `planner_quality`, `epic_architect`, `implementer_e2e`, `test_author_mutation`, and `repair_loop`) support zero-cost `--mode dry-run` CI gating, `--mode live-local` multi-trial `pass@1`/`pass^k` + Cost/Quality/Latency Pareto benchmarking, `--mode live` experiments via `langsmith.evaluation.evaluate()`, and sanitized production failure harvesting (`scripts/harvest_eval_case.py`). See [LangSmith observability and evals](docs/langsmith-observability-and-evals.md).
+
+
+### Direct intake and custom endpoint hardening
+
+Direct run creation uses a PostgreSQL transactional dispatch outbox (schema 17), sharing the repository reservation transaction with its frozen request. The watcher claims leased intents and reconciles Temporal by the original workflow ID and request digest after ambiguous responses. This closes the gap between committing a reservation and starting a workflow; it does not claim distributed exactly-once delivery. Temporal ID reuse is rejected, and duplicate requests preserve the original model configuration.
+
+Custom OpenAI-compatible HTTP requests use a dedicated transport that resolves and validates the destination, connects to that validated IP, and retains the original Host and TLS server name. TLS verification stays enabled, redirects are disabled, and environment proxies are ignored for these requests. This prevents a second DNS resolution from changing the destination after validation. Operator-approved local endpoints remain supported.

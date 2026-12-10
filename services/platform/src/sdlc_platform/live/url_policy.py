@@ -37,7 +37,7 @@ def validate_endpoint_url(raw_url: str) -> str:
     return url.rstrip("/")
 
 
-def assert_safe_resolved_host(raw_url: str) -> str:
+def resolve_endpoint(raw_url: str) -> tuple[str, str]:
     """Resolve DNS before outbound HTTP to block private, link-local, metadata, and internal IPs."""
     url = validate_endpoint_url(raw_url)
     parsed = urlparse(url)
@@ -63,4 +63,59 @@ def assert_safe_resolved_host(raw_url: str) -> str:
                 raise GateError("Local endpoint host must resolve to a loopback or Docker host address")
         elif addr.is_private or addr.is_loopback or addr.is_reserved:
             raise GateError("Remote endpoint resolved to a disallowed private or internal address")
-    return url
+    return url, infos[0][4][0].split("%", 1)[0]
+
+
+def assert_safe_resolved_host(raw_url: str) -> str:
+    return resolve_endpoint(raw_url)[0]
+
+
+# Only custom provider requests opt in. Context-local state avoids global DNS hooks.
+from contextvars import ContextVar
+from functools import wraps
+
+import httpx
+
+_pinned = ContextVar("pinned_endpoint", default=False)
+
+
+def pin_endpoint_requests(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        token = _pinned.set(True)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _pinned.reset(token)
+
+    return wrapped
+
+
+class PinnedEndpointTransport(httpx.BaseTransport):
+    """Connect to the validated IP; retain the original HTTP Host and TLS SNI.
+
+    Proxy environment variables are deliberately ignored. Redirects remain disabled
+    by the caller. Every request is checked, including reuse after a DNS change.
+    """
+
+    def __init__(self):
+        self.inner = httpx.HTTPTransport(trust_env=False, retries=0)
+
+    def handle_request(self, request):
+        _, address = resolve_endpoint(str(request.url))
+        original_host = request.url.host
+        forwarded = httpx.Request(
+            request.method,
+            request.url.copy_with(host=address),
+            headers=request.headers,
+            stream=request.stream,
+            extensions={**request.extensions, "sni_hostname": original_host},
+        )
+        return self.inner.handle_request(forwarded)
+
+    def close(self):
+        self.inner.close()
+
+
+def endpoint_transport_options():
+    return {"transport": PinnedEndpointTransport(), "trust_env": False} if _pinned.get() else {}

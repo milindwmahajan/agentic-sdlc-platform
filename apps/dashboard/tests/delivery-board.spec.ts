@@ -194,7 +194,7 @@ test('stopped pre-PR live run supports confirmed retry attempt and links existin
  await page.locator('[data-run-id="live-old-parent"]').click();
  await page.getByRole('button',{name:'Open retry run →'}).click();
  await expect(page.getByRole('heading',{name:'Workflow runs',exact:true})).toBeVisible();
- await expect(page.getByText('Ticket live-retry-target')).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Ticket live-retry-target',exact:true})).toBeVisible();
 });
 test('expand all columns, compact cards, completed-column cap, and wide layout work cleanly',async({page})=>{
  const isDesktop=page.viewportSize()!.width>860;

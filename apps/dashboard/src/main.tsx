@@ -42,6 +42,7 @@ type Run = {
   base?: string;
   pr?: { url: string; number: number; candidate: string } | null;
   ticket?: { url: string; number: number } | null;
+  plan_approval_mode?: "manual"|"auto_when_clear";
   merge_policy?: {mode:"manual"|"automatic";revision:number};
   merge_result?: {sha:string};
   task_contract?: string;
@@ -388,6 +389,7 @@ function App() {
     }
   }
   const isLive = run?.mode === "live";
+  const approvalLabel = run?.plan_approval_mode === "auto_when_clear" ? "Clear plans may be auto-approved" : run?.plan_approval_mode === "manual" || run?.mode === "simulation" ? "Human plan approval required" : "Plan approval follows the run policy";
   const closed = (r: Run) => ["cancelled", "reviewed", "expired", "pr_opened", "pr_open_clean", "pr_behind_base", "pr_conflicted", "pr_merged", "pr_closed_unmerged", "pr_status_pending", "merged", "merge_unconfirmed"].includes(r.state) || (r.mode === "live" && r.state === "needs_attention");
   const terminal =
     run && closed(run);
@@ -525,7 +527,7 @@ function App() {
         {workspace === "runs" && <div className="notice">
           <strong>{isLive ? "LIVE RUN SELECTED" : "SIMULATION MODE"}</strong>
           <span>
-            {isLive ? "Paid agents · Human plan approval required · Manual merge in GitHub." : "Fixture agents · No model charges or repository changes."}
+            {isLive ? `Paid agents · ${approvalLabel} · Manual merge in GitHub.` : "Fixture agents · No model charges or repository changes."}
           </span>
         </div>}
 
@@ -983,7 +985,7 @@ function App() {
         </div>
         </>}
         <footer>
-          Human plan approval · Manual merge{" "}
+          {approvalLabel} · Manual merge{" "}
           <span>{updated ? "Last refreshed " + updated : "Connecting…"}</span>
         </footer>
       </main>

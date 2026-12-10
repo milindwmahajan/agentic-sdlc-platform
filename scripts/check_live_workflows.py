@@ -423,11 +423,12 @@ async def main():
             exhausted, snapshot = await start(env.client, "unrepairable")
             await act(exhausted, snapshot)
             final = await exhausted.result()
-            assert final["state"] == "needs_attention" and final["spent"] == 4 and final["cycle"] == 2
+            assert final["state"] == "needs_attention" and final["spent"] == 5 and final["cycle"] == 3
             assert ("unrepairable", "test_author") not in CALLS
             assert ("unrepairable", "publish") not in CALLS
             print(
-                "PASS early repair rechecks before tester; two failures exhaust repair allowance", flush=True
+                "PASS early repair rechecks before tester; three repairs exhaust v2 repair allowance",
+                flush=True,
             )
 
             routed, snapshot = await start(env.client, "test lint repair")

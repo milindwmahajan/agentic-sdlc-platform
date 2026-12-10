@@ -134,6 +134,9 @@ async def intake_loop(client):
                                 await asyncio.to_thread(store.observe, t, "poll")
                 except Exception:  # noqa: BLE001 -- one provider failure must not starve other repositories
                     failed.append(repo["slug"])
+            from ..dispatch import dispatch_one as dispatch_direct
+
+            await dispatch_direct(client)
             await dispatch_one(client)
             await asyncio.to_thread(
                 store.watcher,

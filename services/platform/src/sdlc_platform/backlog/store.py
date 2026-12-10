@@ -101,19 +101,59 @@ def get(item_id, c=None):
     return row[0]
 
 
-def listing():
+def listing(query="", cursor=None, limit=200):
+    import base64
+    import json
+
     from ..repositories.context import selected
     from .dependencies import with_delivery
 
     repo = selected()
+    after_time, after_id = None, None
+    if cursor:
+        try:
+            value = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+            if value["repository"] != repo or value["query"] != query:
+                raise ValueError()
+            after_time, after_id = value["time"], value["id"]
+            if not isinstance(after_time, str) or not isinstance(after_id, str):
+                raise TypeError()
+        except (ValueError, KeyError, TypeError):
+            raise Conflict("Invalid backlog cursor; refresh the list") from None
+    if not 1 <= limit <= 200 or len(query) > 200:
+        raise Conflict("Invalid backlog page size or search")
     with connection() as c:
+        where = """(%s::text IS NULL OR payload->>'repository'=%s)
+            AND (%s='' OR strpos(lower(concat_ws(' ',payload->'draft'->>'title',payload->'draft'->>'requirement',payload->>'state')),lower(%s))>0)"""
+        params = (repo, repo, query, query)
+        total = c.execute("SELECT count(*) FROM backlog_items WHERE " + where, params).fetchone()[0]
         items = [
             r[0]
             for r in c.execute(
-                "SELECT payload FROM backlog_items WHERE (%s::text IS NULL OR payload->>'repository'=%s) ORDER BY payload->>'updated_at' DESC LIMIT 200",
-                (repo, repo),
+                "SELECT payload FROM backlog_items WHERE "
+                + where
+                + """
+            AND (%s::text IS NULL OR (payload->>'updated_at',id)<(%s,%s))
+            ORDER BY payload->>'updated_at' DESC,id DESC LIMIT %s""",
+                (*params, after_time, after_time, after_id, limit + 1),
             )
         ]
+        has_more = len(items) > limit
+        items = items[:limit]
+        next_cursor = (
+            base64.urlsafe_b64encode(
+                json.dumps(
+                    {
+                        "repository": repo,
+                        "query": query,
+                        "time": items[-1]["updated_at"],
+                        "id": items[-1]["id"],
+                    }
+                ).encode()
+            ).decode()
+            if has_more
+            else None
+        )
         jobs = [
             {"id": r[0], "kind": r[1], "status": r[2], "result": r[3]}
             for r in c.execute(
@@ -130,6 +170,7 @@ def listing():
         ]
     return {
         "items": with_delivery([{**i, "readiness": check(i)} for i in items]),
+        "page": {"total": total, "has_more": has_more, "next_cursor": next_cursor},
         "jobs": jobs,
         "sessions": sessions,
     }
