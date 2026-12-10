@@ -249,6 +249,7 @@ def test_readonly_endpoint_uses_worker_no_model(monkeypatch):
 
 
 def test_legacy_issue_start_uses_same_readiness_pipeline(monkeypatch):
+    monkeypatch.setenv("SDLC_MODE", "hybrid")
     call = AsyncMock(return_value={"id": "ticket-deduplicated", "outcome": "duplicate_ticket"})
     monkeypatch.setattr(routes, "broker", call)
     headers = {

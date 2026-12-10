@@ -100,7 +100,11 @@ def test_gate_requires_complete_unique_candidate_bound_evidence():
 
 def test_api_rejects_live_execution_when_disabled(monkeypatch):
     monkeypatch.setenv("SDLC_MODE", "simulation")
-    monkeypatch.setattr("sdlc_platform.api.get_snapshot", lambda _: None)
+
+    def no_lookup(_):
+        raise AssertionError("Disabled live mode must not inspect or redispatch prior requests")
+
+    monkeypatch.setattr("sdlc_platform.api.get_snapshot", no_lookup)
     client = TestClient(app)
     response = client.post(
         "/v1/live/runs",

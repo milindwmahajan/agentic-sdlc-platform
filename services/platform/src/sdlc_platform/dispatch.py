@@ -6,6 +6,7 @@ asks Temporal whether the original workflow exists before attempting to start it
 
 import asyncio
 from contextlib import nullcontext
+from datetime import UTC, datetime
 
 from psycopg.types.json import Jsonb
 from temporalio.common import WorkflowIDReusePolicy
@@ -50,8 +51,6 @@ def enqueue(run_id, fingerprint, payload):
             "INSERT INTO live_dispatch_outbox(run_id,repository,request_digest,payload) VALUES(%s,%s,%s,%s)",
             (run_id, selected(), fingerprint, Jsonb(payload)),
         )
-        from datetime import UTC, datetime
-
         from .domain import new_state
         from .repositories.models import PILOT
 
@@ -105,9 +104,20 @@ def finish(run_id, status, reason=""):
         )
         if status in {"blocked", "conflict"}:
             c.execute(
-                "UPDATE run_snapshots SET payload=payload || %s,updated_at=now() WHERE id=%s AND revision=0",
+                "UPDATE run_snapshots SET payload=payload || %s || jsonb_build_object('events',COALESCE(payload->'events','[]'::jsonb) || %s::jsonb),updated_at=now() WHERE id=%s AND revision=0",
                 (
                     Jsonb({"state": "needs_attention", "dispatch_status": status, "dispatch_reason": reason}),
+                    Jsonb(
+                        [
+                            {
+                                "sequence": 1,
+                                "state": "needs_attention",
+                                "message": reason,
+                                "timestamp": datetime.now(UTC).isoformat(),
+                                "generation": 1,
+                            }
+                        ]
+                    ),
                     run_id,
                 ),
             )

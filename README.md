@@ -9,7 +9,7 @@ Automatic planning requires explicit intake opt-in, the configured label, and de
 | Verification Pillar | Measured Baseline |
 |---|---|
 | **Backend & Workflow Suite** | `548` pytest tests passing at **`100.00%` statement coverage** (`7,369` statements, `0` missed across `75` modules) |
-| **UI End-to-End & Accessibility** | `177` Playwright desktop + mobile E2E tests (visual, keyboard navigation, WCAG AA contrast) |
+| **UI End-to-End & Accessibility** | `179` Playwright desktop + mobile E2E tests passed; one desktop-only geometry test intentionally excluded on mobile |
 | **AI Eval Platform (7 Suites)** | `66` multi-stack & adversarial cases (static fixture gates pass; dry-run does not verify generated-code execution or model capability) |
 | **Security & Repo Hygiene** | `--network none` non-root Docker sandboxes, `0` secret findings across `464` historical git blobs & tracked tree |
 

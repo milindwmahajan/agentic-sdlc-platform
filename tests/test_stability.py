@@ -216,6 +216,9 @@ def test_dispatch_connection_failure_collision_and_profile_change(db, monkeypatc
     monkeypatch.setattr(context, "require_ready", invalid)
     asyncio.run(dispatch.dispatch_one(t))
     assert dispatch.get("pending")["status"] == "blocked"
+    from sdlc_platform.storage import get_snapshot
+
+    assert get_snapshot("pending")["events"][-1]["message"] == "Repository disabled"
     with connection() as c:
         assert c.execute("SELECT count(*) FROM live_run_slot").fetchone()[0] == 0
         assert (

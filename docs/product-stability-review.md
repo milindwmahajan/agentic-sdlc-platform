@@ -24,10 +24,27 @@ Scope: current `main` at `59e29f9`, followed by fixes on `codex/product-stabilit
 
 ## Validation
 
-The PR records final run results. Local verification includes the full PostgreSQL-backed pytest suite with the existing 100% statement-coverage gate, desktop/mobile Playwright, all deterministic Temporal scripts, Python and Node sandbox checks, offline evaluation fixtures, npm audit, secret audit, Ruff, and deployed health checks.
+Measured local results:
+
+- 548 PostgreSQL-backed pytest tests passed, zero skips; 100% statement coverage across 7,369 statements in 75 modules.
+- 179 desktop/mobile Playwright tests passed. One desktop-only geometry test is intentionally excluded in the mobile project.
+- Ten Temporal/integration scripts passed (33 named checks), including the direct dispatch outbox and Python/Node full journeys with deterministic providers.
+- Python and Node real Docker sandbox checks passed, including no network, non-root execution, failed/skipped/empty-test rejection and cleanup.
+- All 66 dry-run evaluation fixtures passed static gates. Execution metrics remain NOT RUN without sandbox evidence.
+- Ruff lint/format, npm audit (zero vulnerabilities), and repository secret scan passed.
+- Local deployment was rebuilt; all six long-running Compose services were healthy and `scripts/doctor.py` passed 19/19 checks after storage recovery.
+
+An additional review moved the disabled-live-mode check ahead of all direct-run lookup/replay paths and records blocked/conflicting dispatch reasons in the visible run timeline. The mobile retry navigation test now targets the detail heading explicitly rather than an ambiguous duplicate title.
 
 Fixture tests prove defined behavior and regressions; they do not prove real model quality. Statement coverage is not a security certification. The local host must remain above the 2 GiB storage gate; 5 GiB is the preferred operating margin.
 
 ## Remaining product boundaries
 
 This is a single-owner/operator product, not a multi-tenant SaaS service. Client-facing deployment still needs tenant isolation, individual identity/SSO and RBAC, backup/restore drills, deployment-specific network policy, and operational alerting. Real stakeholder pilots are needed to measure requirement ambiguity, change handling, task success and operating cost. Paid model benchmarks and optional stack runtime validation should be scheduled separately with explicit budgets and suitable hosts. Token estimates are not billing records; optional embedding usage needs separate billing reconciliation.
+
+
+## Storage and environment cleanup
+
+The rebuild temporarily reduced host free space below the run gate. Recovery removed disposable package/download/editor caches, superseded build cache, a cached PostgreSQL 16 Alpine image unused by any container, and completed-test SDK files. Ordinary NuGet package cache entries were removed and will be restored by the next .NET restore; the MCP tool package was retained. PostgreSQL/Temporal data, named volumes, user repositories, secrets and browser profiles were preserved. Docker free-block trimming was performed after pruning. The remaining capacity is above the 2 GiB blocker but below the preferred 5 GiB operating margin.
+
+Disposable integration-test databases, role and port-forwarding container were removed after validation. No test tables were truncated in the application database.

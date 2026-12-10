@@ -499,6 +499,8 @@ async def update_merge_policy(body: MergePolicyUpdate, request: Request):
 
 @app.post("/v1/live/runs", status_code=202)
 async def create_live(body: LiveRequirement, request: Request, idempotency_key: Annotated[UUID, Header()]):
+    if os.environ.get("SDLC_MODE") != "hybrid":
+        raise HTTPException(503, "Live execution is disabled")
     if body.issue_number:
         from .tickets.routes import broker
 
@@ -530,8 +532,6 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
         return {"id": run_id, "mode": "live"}
     from . import dispatch as direct_dispatch
 
-    if os.environ.get("SDLC_MODE") != "hybrid":
-        raise HTTPException(503, "Live execution is disabled")
     intent = await asyncio.to_thread(direct_dispatch.get, run_id)
     if intent:
         if intent["request_digest"] != digest(data):
