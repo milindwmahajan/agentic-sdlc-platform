@@ -19,7 +19,7 @@ import httpx
 
 from . import diagnostics, tracing
 from .policy import GateError, profile
-from .url_policy import assert_safe_resolved_host
+from .url_policy import assert_safe_resolved_host, endpoint_transport_options, pin_endpoint_requests
 
 ROLES = ("planner", "implementer", "test_author", "code_review", "security_review")
 _FENCE_RE = re.compile(r"^```(?:json)?\s*\n(.*)\n```\s*$", re.DOTALL | re.IGNORECASE)
@@ -93,7 +93,7 @@ class ModelProvider(Protocol):
 
 
 def post(url: str, headers: dict, body: dict) -> dict:
-    with httpx.Client(timeout=300, follow_redirects=False) as client:
+    with httpx.Client(timeout=300, follow_redirects=False, **endpoint_transport_options()) as client:
         response = client.post(url, headers=headers, json=body)
     diagnostics.emit(
         "provider_http_completed",
@@ -110,7 +110,7 @@ def post(url: str, headers: dict, body: dict) -> dict:
 
 
 def get_json(url: str, headers: dict) -> dict:
-    with httpx.Client(timeout=20, follow_redirects=False) as client:
+    with httpx.Client(timeout=20, follow_redirects=False, **endpoint_transport_options()) as client:
         response = client.get(url, headers=headers)
     if response.status_code != 200:
         raise GateError(f"Model access check failed (HTTP {response.status_code}); no generation was started")
@@ -346,6 +346,7 @@ class GeminiProvider:
 
 
 class OpenAICompatibleProvider:
+    @pin_endpoint_requests
     def generate(self, request: ModelRequest, api_key: str) -> ModelResponse:
         if not request.base_url:
             raise GateError("OpenAI-compatible endpoint requires a registered base URL")
@@ -388,6 +389,7 @@ class OpenAICompatibleProvider:
             usage,
         )
 
+    @pin_endpoint_requests
     def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
         if not base_url:
             raise GateError("OpenAI-compatible endpoint requires a registered base URL")
@@ -402,6 +404,7 @@ class OpenAICompatibleProvider:
         if models_list and model not in models_list:
             raise GateError(f"Model {model!r} was not listed by {safe_base}/models")
 
+    @pin_endpoint_requests
     def list_models(self, api_key: str, base_url: str | None = None) -> list[str]:
         if not base_url:
             raise GateError("OpenAI-compatible endpoint requires a registered base URL")

@@ -378,3 +378,12 @@ badges; expand Acceptance criteria to read the checklist without entering edit
 mode. Review / edit ticket opens the existing editor. Risk cards separately show
 severity, mitigation, verification, and owner. AI generation still requires explicit
 paid acknowledgement; ticket-scope approval does not approve an implementation plan.
+
+
+## Direct-run dispatch recovery
+
+Direct live runs save their frozen input, model selection, request digest, queued snapshot, and repository reservation in one PostgreSQL transaction before starting Temporal. The API attempts immediate dispatch; the ticket watcher retries pending requests under a lease. An ambiguous response retains the same workflow ID and reservation. The reconciler checks that ID and its request digest before acknowledging it. A changed repository profile blocks dispatch and releases the unused reservation; an identity conflict is shown as needs-attention and retains the reservation for operator investigation. Never delete a reservation to bypass an unconfirmed workflow.
+
+Backlog search queries the full repository backlog. The UI exposes the total and a Load older tickets action beyond the first 200 records; status counts refer to loaded tickets. Refresh polling preserves loaded pages and unsaved edits. A direct ticket link loads the ticket even when it is outside the initial page.
+
+Approval labels follow the frozen run policy. System health reports the active repository policy. Manual approval is the default; explicitly configured clear-plan auto-approval must not be described as mandatory human approval.

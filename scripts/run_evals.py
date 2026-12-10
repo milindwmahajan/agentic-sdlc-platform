@@ -110,11 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         json_target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"Wrote JSON report to {json_target}")
 
-    dry_perfect = all(
-        all(score == 100.0 for score in res["metrics"].values()) and res["false_positive_rate"] == 0.0
-        for res in results
-    )
-    ok = gates["passed"] and (args.mode != "dry-run" or dry_perfect)
+    ok = gates["passed"]
     return 0 if ok else 1
 
 

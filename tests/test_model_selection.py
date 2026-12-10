@@ -102,7 +102,9 @@ def test_metadata_probe_deduplicates_models_and_rejects_failure_without_generati
     assert len(requests) == 1
 
 
-def test_create_snapshots_selection_and_preserves_original_idempotency_digest(configured, monkeypatch):
+def test_create_snapshots_selection_and_preserves_original_idempotency_digest(
+    configured, monkeypatch, direct_dispatch_stub
+):
     c, _ = configured
     state = {"ready": True, "model_catalog": c, "model_config": models.configuration()}
 
@@ -112,7 +114,6 @@ def test_create_snapshots_selection_and_preserves_original_idempotency_digest(co
     monkeypatch.setattr(api, "live_status", status)
     monkeypatch.setattr(api, "get_snapshot", lambda _: None)
     monkeypatch.setattr(api, "get_model_profile", lambda: {"revision": 1, "selection": c["defaults"]})
-    monkeypatch.setattr(api, "reserve_live_run", lambda *_: True)
     sent = []
 
     async def start(*args, **kwargs):
@@ -138,7 +139,7 @@ def test_create_snapshots_selection_and_preserves_original_idempotency_digest(co
     assert sent[0]["_model_config"]["roles"]["planner"]["model"] == "model-a"
     assert sent[0]["_model_config"]["selection_version"] == 1
     body["model_selection"] = {**c["defaults"], "planner": "unknown"}
-    assert client.post("/v1/live/runs", json=body, headers=headers).status_code == 422
+    assert client.post("/v1/live/runs", json=body, headers=headers).status_code == 409
     assert len(sent) == 1
 
 
@@ -217,7 +218,9 @@ def test_each_role_routes_to_frozen_provider_with_its_own_credential(configured,
     assert seen == [(frozen["roles"][r]["provider"], frozen["roles"][r]["model"]) for r in models.ROLES]
 
 
-def test_intake_freezes_repository_merge_policy_and_manual_override(configured, monkeypatch):
+def test_intake_freezes_repository_merge_policy_and_manual_override(
+    configured, monkeypatch, direct_dispatch_stub
+):
     c, _ = configured
 
     async def status():
@@ -227,7 +230,6 @@ def test_intake_freezes_repository_merge_policy_and_manual_override(configured, 
     monkeypatch.setattr(api, "get_snapshot", lambda _: None)
     monkeypatch.setattr(api, "get_model_profile", lambda: {"revision": 0, "selection": c["defaults"]})
     monkeypatch.setattr(api, "get_merge_policy", lambda: {"revision": 4, "mode": "automatic"})
-    monkeypatch.setattr(api, "reserve_live_run", lambda *args: True)
     sent = []
 
     async def start(*args, **kwargs):

@@ -488,7 +488,8 @@ def test_live_local_trials_execution_and_tie_breaker(monkeypatch):
 
     monkeypatch.setattr("langsmith.evaluation.evaluate", fake_ls_eval_impl)
     live_impl = run_suite("implementer_e2e", mode="live", client=StubLsClient())
-    assert all(score == 100.0 for score in live_impl["metrics"].values())
+    assert live_impl["metrics"]["impl_acceptance_pass"] == 0.0
+    assert not evaluate_gates([live_impl])["passed"]
 
     sec_case = load_dataset("security_review")[0]
     monkeypatch.setattr(
@@ -528,10 +529,8 @@ def test_live_local_trials_execution_and_tie_breaker(monkeypatch):
 
 def test_reporting_gates_and_pareto_and_cli(tmp_path, monkeypatch):
     assert estimate_cost_usd("fixture-dry-run", 100, 100) == 0.0
-    assert estimate_cost_usd("openai_compatible/llama3", 1000, 500) == 0.0
-    assert estimate_cost_usd("custom/unknown", 0, 0, total_tokens=1000) == round(
-        0.0007 * 2.0 + 0.0003 * 8.0, 6
-    )
+    assert estimate_cost_usd("openai_compatible/llama3", 1000, 500) is None
+    assert estimate_cost_usd("custom/unknown", 0, 0, total_tokens=1000) is None
     assert "openai/gpt-4.1-mini" in DEFAULT_MODEL_PRICING
 
     # Dry-run results across all suites pass gates

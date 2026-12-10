@@ -1,4 +1,5 @@
 import os
+from contextlib import nullcontext
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -69,6 +70,9 @@ def migrate():
         conn.execute("ALTER TABLE run_traces ADD COLUMN IF NOT EXISTS dotted_order text")
         conn.execute("INSERT INTO schema_versions VALUES (14) ON CONFLICT DO NOTHING")
         conn.execute("INSERT INTO schema_versions VALUES (16) ON CONFLICT DO NOTHING")
+        from .dispatch import migrate as migrate_dispatch
+
+        migrate_dispatch(conn)
         conn.execute("""CREATE TABLE IF NOT EXISTS model_endpoints (
             id text PRIMARY KEY,
             display_name text NOT NULL,
@@ -123,12 +127,12 @@ def save_snapshot(snapshot: dict):
             conn.execute("DELETE FROM repository_run_slots WHERE run_id=%s", (snapshot["id"],))
 
 
-def reserve_live_run(run_id: str, fingerprint: str, repository=None) -> bool:
+def reserve_live_run(run_id: str, fingerprint: str, repository=None, transaction=None) -> bool:
     from .repositories.context import selected
     from .repositories.models import PILOT
 
     repo = repository or selected()
-    with connection() as conn:
+    with nullcontext(transaction) if transaction is not None else connection() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(7392402)")
         if repo is None:
             old = conn.execute("SELECT run_id, request_digest FROM live_run_slot WHERE id=1").fetchone()

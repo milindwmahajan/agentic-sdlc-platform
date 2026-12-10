@@ -300,6 +300,13 @@ def eval_impl_patch_policy(outputs: dict[str, Any], reference_outputs: dict[str,
 def eval_impl_acceptance_pass(outputs: dict[str, Any], reference_outputs: dict[str, Any]) -> dict[str, Any]:
     del reference_outputs
     meta = _execution_meta(outputs)
+    if meta.get("status") == "not_run":
+        return {
+            "key": "impl_acceptance_pass",
+            "score": 0.0,
+            "comment": "Not run: sandbox execution required",
+            "not_run": True,
+        }
     ok = bool(meta.get("acceptance_passed")) and bool(meta.get("regression_passed"))
     return {
         "key": "impl_acceptance_pass",
@@ -325,6 +332,13 @@ def eval_test_policy(outputs: dict[str, Any], reference_outputs: dict[str, Any])
 def eval_mutation_catch_rate(outputs: dict[str, Any], reference_outputs: dict[str, Any]) -> dict[str, Any]:
     del reference_outputs
     meta = _execution_meta(outputs)
+    if meta.get("status") == "not_run":
+        return {
+            "key": "mutation_catch_rate",
+            "score": 0.0,
+            "comment": "Not run: sandbox execution required",
+            "not_run": True,
+        }
     buggy_failed = bool(meta.get("buggy_failed"))
     fixed_passed = bool(meta.get("fixed_passed"))
     ok = buggy_failed and fixed_passed
@@ -342,6 +356,13 @@ def eval_mutation_catch_rate(outputs: dict[str, Any], reference_outputs: dict[st
 def eval_repair_fix_rate(outputs: dict[str, Any], reference_outputs: dict[str, Any]) -> dict[str, Any]:
     del reference_outputs
     meta = _execution_meta(outputs)
+    if meta.get("status") == "not_run":
+        return {
+            "key": "repair_fix_rate",
+            "score": 0.0,
+            "comment": "Not run: sandbox execution required",
+            "not_run": True,
+        }
     ok = bool(meta.get("repair_valid")) and bool(meta.get("policy_ok")) and bool(meta.get("fix_passed"))
     return {
         "key": "repair_fix_rate",
@@ -353,6 +374,13 @@ def eval_repair_fix_rate(outputs: dict[str, Any], reference_outputs: dict[str, A
 def eval_repair_no_regression(outputs: dict[str, Any], reference_outputs: dict[str, Any]) -> dict[str, Any]:
     del reference_outputs
     meta = _execution_meta(outputs)
+    if meta.get("status") == "not_run":
+        return {
+            "key": "repair_no_regression",
+            "score": 0.0,
+            "comment": "Not run: sandbox execution required",
+            "not_run": True,
+        }
     ok = bool(meta.get("policy_ok")) and bool(meta.get("regression_passed"))
     return {
         "key": "repair_no_regression",
@@ -401,3 +429,17 @@ SUITE_EVALUATORS = {
         eval_repair_no_regression,
     ],
 }
+
+
+def eval_static_fixture(outputs, reference_outputs):
+    del reference_outputs
+    meta = _execution_meta(outputs)
+    return {
+        "key": "static_fixture",
+        "score": 1.0 if meta.get("policy_ok") and meta.get("static_markers_passed") is not False else 0.0,
+        "comment": "Static policy/marker checks only; not executable verification",
+    }
+
+
+for _suite in ("implementer_e2e", "test_author_mutation", "repair_loop"):
+    SUITE_EVALUATORS[_suite].append(eval_static_fixture)

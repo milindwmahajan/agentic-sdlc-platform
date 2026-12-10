@@ -453,6 +453,7 @@ def run_suite(
         )
         return {
             "suite": suite,
+            "execution_verified": bool(execute_sandbox or sandbox_fn is not None),
             "mode": "dry-run",
             "model": "fixture-dry-run",
             "experiment_name": None,
@@ -513,6 +514,7 @@ def run_suite(
         )
         return {
             "suite": suite,
+            "execution_verified": bool(execute_sandbox or sandbox_fn is not None),
             "mode": "live-local",
             "model": model_key,
             "experiment_name": None,
@@ -614,6 +616,7 @@ def run_suite(
     )
     return {
         "suite": suite,
+        "execution_verified": bool(execute_sandbox or sandbox_fn is not None),
         "mode": "live",
         "model": model_key,
         "experiment_name": getattr(exp_results, "experiment_name", prefix),

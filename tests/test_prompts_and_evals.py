@@ -179,7 +179,16 @@ def test_dry_run_and_report_and_cli(tmp_path, monkeypatch, capsys):
     results = [run_suite(suite, mode="dry-run") for suite in SUITES]
     for res in results:
         assert res["false_positive_rate"] == 0.0
-        assert all(v == 100.0 for v in res["metrics"].values())
+        assert all(
+            v
+            == (
+                0.0
+                if k
+                in {"impl_acceptance_pass", "mutation_catch_rate", "repair_fix_rate", "repair_no_regression"}
+                else 100.0
+            )
+            for k, v in res["metrics"].items()
+        )
 
     report = render_markdown_report(results)
     assert "security_review" in report and "planner_quality" in report

@@ -165,7 +165,9 @@ def test_live_prepare_plan_approval_mode_precedence(monkeypatch: pytest.MonkeyPa
     assert "plan_approval_mode" not in res_run_manual["context"]
 
 
-def test_api_create_live_forwards_plan_approval_mode(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+def test_api_create_live_forwards_plan_approval_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, direct_dispatch_stub
+) -> None:
     for role in models.ROLES:
         for suffix in ("MODEL", "PROVIDER", "REASONING_EFFORT"):
             monkeypatch.delenv(f"LIVE_{role.upper()}_{suffix}", raising=False)
@@ -187,7 +189,6 @@ def test_api_create_live_forwards_plan_approval_mode(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(api, "live_status", fake_status)
     monkeypatch.setattr(api, "get_snapshot", lambda _: None)
     monkeypatch.setattr(api, "get_model_profile", lambda: {"revision": 0, "selection": cat["defaults"]})
-    monkeypatch.setattr(api, "reserve_live_run", lambda *args: True)
     dispatched: list[dict] = []
 
     async def fake_start(*args, **kwargs):

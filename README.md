@@ -8,9 +8,9 @@ Automatic planning requires explicit intake opt-in, the configured label, and de
 
 | Verification Pillar | Measured Baseline |
 |---|---|
-| **Backend & Workflow Suite** | `536` pytest tests passing at **`100.00%` statement coverage** (`7,178` statements, `0` missed across `74` modules) |
+| **Backend & Workflow Suite** | `548` pytest tests passing at **`100.00%` statement coverage** (`7,369` statements, `0` missed across `75` modules) |
 | **UI End-to-End & Accessibility** | `177` Playwright desktop + mobile E2E tests (visual, keyboard navigation, WCAG AA contrast) |
-| **AI Eval Platform (7 Suites)** | `66` multi-stack & adversarial cases (`100.0%` dry-run pass, `0.0%` FPR, `0.0%` prompt-injection bypass) |
+| **AI Eval Platform (7 Suites)** | `66` multi-stack & adversarial cases (static fixture gates pass; dry-run does not verify generated-code execution or model capability) |
 | **Security & Repo Hygiene** | `--network none` non-root Docker sandboxes, `0` secret findings across `464` historical git blobs & tracked tree |
 
 ![SDLC Studio Architecture](docs/diagrams/sdlc-studio-architecture.png)
@@ -55,6 +55,7 @@ docker compose up --build -d --wait
 
 - [Quickstart](QUICKSTART.md): prerequisites, local setup and the complete user journey.
 - [Architecture](ARCHITECTURE.md): implemented components, trust boundaries and roadmap.
+- [Stability review and verification](docs/product-stability-review.md): dispatch recovery, evidence honesty, pagination and security fixes.
 - [Product workflow](docs/product-workflow.md): approval, intake, execution and recovery behavior.
 - [Repository onboarding](docs/repository-onboarding.md): supported Python, Node/TypeScript, .NET, Java, Angular runtimes and Repo Doctor.
 - [Enterprise stacks roadmap](docs/enterprise-stacks-roadmap.md): stack adapters, monorepo scoping, and conformance contracts.

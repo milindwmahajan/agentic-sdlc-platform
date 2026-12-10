@@ -117,3 +117,10 @@ uv run python scripts/harvest_eval_case.py --project agentic-sdlc-platform --lim
 1. PR CI passes `uv run python scripts/run_evals.py --suite all --mode dry-run` and `uv run pytest`.
 2. Candidate prompt/model passes `--mode live-local --trials 3 --baseline evals/reports/baseline.json` with zero threshold, adversarial bypass, or baseline regressions.
 3. Post-deploy LangSmith online signals (`first_pass_verified`, `pr_merged`, `repair_cycles_used`) hold steady across subsequent live runs.
+
+
+## Execution evidence and unknown costs
+
+Without `--execute-sandbox`, execution suites record `execution_verified: false` and `not_run` execution metadata. Their execution scores are zero, not passing tests. Dry-run static fixture checks have their own metric and may pass the CI fixture gate, but `promotion_ready` remains false. Live execution suites without sandbox evidence fail promotion gates. These fixture results must not be presented as model benchmark results.
+
+Unknown pricing, invalid prices, or total tokens without an input/output split produce an unknown cost. Unknown-cost rows are excluded from cost-based Pareto ranking. Supply a reviewed pricing file for custom providers; provider bills remain authoritative.

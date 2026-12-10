@@ -480,6 +480,7 @@ def test_api_validators_lifespan_middleware_and_routes(monkeypatch: pytest.Monke
             "criteria": ["AC1 works"],
             "merge_mode": "repository_default",
         }
+        temporal_state.mode = "not_found"
         idem_1 = str(uuid4())
         monkeypatch.setattr(api, "require_ready", lambda: {"repository": "example/task-tracker-pilot"})
         assert (
