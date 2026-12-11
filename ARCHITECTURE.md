@@ -287,3 +287,30 @@ explicit CLI sync to LangSmith Prompt Hub. Offline seeded-defect, planning, and 
 Direct run creation uses a PostgreSQL transactional dispatch outbox (schema 17), sharing the repository reservation transaction with its frozen request. The watcher claims leased intents and reconciles Temporal by the original workflow ID and request digest after ambiguous responses. This closes the gap between committing a reservation and starting a workflow; it does not claim distributed exactly-once delivery. Temporal ID reuse is rejected, and duplicate requests preserve the original model configuration.
 
 Custom OpenAI-compatible HTTP requests use a dedicated transport that resolves and validates the destination, connects to that validated IP, and retains the original Host and TLS server name. TLS verification stays enabled, redirects are disabled, and environment proxies are ignored for these requests. This prevents a second DNS resolution from changing the destination after validation. Operator-approved local endpoints remain supported.
+
+## Product Owner portfolio and delivery acceptance
+
+Schema 18 adds `product_projects` and `epic_delivery`. `/v1/product-owner` projects
+existing epics, backlog revisions, live run snapshots and PR observations into a
+cross-repository hierarchy and decisions inbox. It uses the existing operator
+session/CSRF boundary; projects are organizational groups, not security tenants.
+
+```mermaid
+flowchart LR
+  Project[Project: outcome and owner] --> Epic[Epic planning and approved scope]
+  Epic --> Story[Versioned stories and dependencies]
+  Story --> Run[Live run and verification evidence]
+  Run --> PR[Human merge in GitHub]
+  PR --> Review[Product Owner outcome review]
+  Review --> Closed[Closed: acceptance and explicit deferrals]
+  Closed --> Reopen[Reopen with reason and retained history]
+```
+
+A repeatable-read overview supplies a semantic evidence digest. Closure rechecks it
+under the backlog governance advisory lock, requires success-criteria confirmation
+and explicit unfinished-story deferrals, and records the actor, timestamp, epic/story
+revisions and digest in the existing audit chain. Intake, retry and recovery share
+that lock so paid work cannot race past a closure decision. Locks are acquired in
+backlog-before-intake/recovery order. Pending intake, active runs and unsettled jobs
+block closure. A merge observation is delivery evidence, never deployment proof.
+Planning approval and delivery acceptance remain separate state machines.

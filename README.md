@@ -8,10 +8,10 @@ Automatic planning requires explicit intake opt-in, the configured label, and de
 
 | Verification Pillar | Measured Baseline |
 |---|---|
-| **Backend & Workflow Suite** | `548` pytest tests passing at **`100.00%` statement coverage** (`7,369` statements, `0` missed across `75` modules) |
-| **UI End-to-End & Accessibility** | `179` Playwright desktop + mobile E2E tests passed; one desktop-only geometry test intentionally excluded on mobile |
+| **Backend & Workflow Suite** | `567` pytest tests passing at **`100.00%` statement coverage** (`7,560` statements, `0` missed across `76` modules) |
+| **UI End-to-End & Accessibility** | `187` Playwright desktop + mobile E2E tests passed; one desktop-only geometry test intentionally excluded on mobile |
 | **AI Eval Platform (7 Suites)** | `66` multi-stack & adversarial cases (static fixture gates pass; dry-run does not verify generated-code execution or model capability) |
-| **Security & Repo Hygiene** | `--network none` non-root Docker sandboxes, `0` secret findings across `464` historical git blobs & tracked tree |
+| **Security & Repo Hygiene** | `--network none` non-root Docker sandboxes, `0` secret findings in the working-tree scan |
 
 ![SDLC Studio Architecture](docs/diagrams/sdlc-studio-architecture.png)
 
@@ -32,6 +32,8 @@ Monitor delivery funnels, 4-stage P50/P90 cycle & human-wait timing, verificatio
 | ![Executive Analytics v2](docs/screenshots/analytics-v2.png) | ![Epics & Queue](docs/screenshots/epics-queue.png) |
 
 ## Why SDLC Studio?
+
+- **Product Owner workspace**: Group epics into cross-repository projects, expand their stories and dependencies, resolve decisions, and explicitly accept, cancel or reopen epic outcomes. Closure records success-criteria acceptance and unfinished-story deferrals without changing ticket/plan approvals. See [the workflow](docs/product-workflow.md#product-owner-workspace--project-visibility-and-epic-acceptance).
 
 - **Grounded Epic AI Architect & Queue**: Turn product goals into repository-grounded, dependency-ordered stories (`size`, `likely_files`, open-issue deduping) with pre-mortem risks that propagate into downstream implementation prompts, offline `epic_architect` evals, and execution waves without spending tokens until explicitly authorized.
 - **Backlog & GitHub Ticket Intake**: Clarify and approve individual tickets with deterministic readiness gates before handing off to SDLC or publishing to GitHub Issues.

@@ -180,6 +180,9 @@ def change(item_id, revision, action, draft=None):
     with connection() as c:
         locked(c)
         i = get(item_id, c)
+        from ..product_owner import ensure_open
+
+        ensure_open(c, i.get("epic_id"))
         if i["revision"] != revision:
             raise Conflict("Item changed; refresh before continuing")
         if c.execute(
@@ -262,6 +265,9 @@ def handoff(item_id, revision):
     with connection() as c:
         locked(c)
         i = get(item_id, c)
+        from ..product_owner import ensure_open
+
+        ensure_open(c, i.get("epic_id"))
         approved(i, revision)
         if i["state"] == "sent_to_sdlc":
             return {"id": i["run_id"], "outcome": "duplicate_ticket"}
@@ -292,6 +298,9 @@ def publish(item_id, revision, mark_ready):
     with connection() as c:
         locked(c)
         i = get(item_id, c)
+        from ..product_owner import ensure_open
+
+        ensure_open(c, i.get("epic_id"))
         approved(i, revision)
         from .dependencies import require
 

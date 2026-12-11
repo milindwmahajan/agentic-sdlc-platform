@@ -47,12 +47,29 @@ def overlay(state):
 
 
 def enqueue(parent, observation, request, run_id, *, backlog_item_id=None):
+    from ..backlog.store import Conflict, locked
+    from ..live.policy import GateError
+    from ..product_owner import ensure_open
+
     with connection() as conn:
+        locked(conn)
         conn.execute("SELECT pg_advisory_xact_lock(7392407)")
         # One recovery per original run: failures remain visible and cannot silently spend again.
         old = conn.execute("SELECT run_id FROM pr_recoveries WHERE parent_id=%s", (parent,)).fetchone()
         if old:
             return old[0]
+        # Recheck under the same lock as epic closure; retry/recovery cannot bypass it.
+        ext = request.get("_external_ticket") or {}
+        linked = conn.execute(
+            """SELECT payload FROM backlog_items WHERE id=%s OR payload->>'run_id'=%s
+            OR id=(SELECT payload->>'backlog_item_id' FROM run_snapshots WHERE id=%s)""",
+            (backlog_item_id or ext.get("backlog_item_id"), parent, parent),
+        ).fetchall()
+        try:
+            for (item,) in linked:
+                ensure_open(conn, item.get("epic_id"))
+        except Conflict as exc:
+            raise GateError(str(exc)) from None
         conn.execute(
             "INSERT INTO pr_recoveries VALUES (%s,%s,%s,%s,%s,false)",
             (parent, observation["head"], observation["base"], run_id, Jsonb(request)),

@@ -2,6 +2,7 @@ import {GettingStarted} from './GettingStarted';
 import {CommandPalette} from './CommandPalette';
 import {PRSummary} from './PRSummary';
 import {Disclosure} from './Disclosure';
+import {ProductOwner} from './ProductOwner';
 import {Epics} from './Epics';
 import {Analytics} from './Analytics';
 import {DeliveryBoard} from './DeliveryBoard';
@@ -135,8 +136,8 @@ async function api(path: string, body?: unknown, key?: string) {
 }
 function App() {
   const [createMode, setCreateMode] = useState("simulation");
-  type Workspace = "epics" | "analytics" | "board" | "runs" | "backlog" | "tickets" | "repositories" | "models" | "health";
-  const WORKSPACES: readonly Workspace[] = ["epics", "analytics", "board", "runs", "backlog", "tickets", "repositories", "models", "health"];
+  type Workspace = "product-owner" | "epics" | "analytics" | "board" | "runs" | "backlog" | "tickets" | "repositories" | "models" | "health";
+  const WORKSPACES: readonly Workspace[] = ["product-owner", "epics", "analytics", "board", "runs", "backlog", "tickets", "repositories", "models", "health"];
   const workspaceFromHash = (): Workspace => {
     const raw = window.location.hash.slice(1);
     const normalized = raw === "merge" ? "repositories" : raw;
@@ -203,8 +204,9 @@ function App() {
     setFocusEpicId(id ?? null);
     navigate("epics");
   }
-  const workspaceTitle = {epics:"Epics & Queue",analytics:"Analytics",board:"Delivery Board", runs:"Workflow runs", backlog:"Product backlog", tickets:"Ticket intake", repositories:"Repositories", models:"Model configuration", health:"System health"}[workspace];
+  const workspaceTitle = {"product-owner":"Product Owner",epics:"Epics & Queue",analytics:"Analytics",board:"Delivery Board", runs:"Workflow runs", backlog:"Product backlog", tickets:"Ticket intake", repositories:"Repositories", models:"Model configuration", health:"System health"}[workspace];
   const workspaceSubtitle: Record<Workspace, string> = {
+    "product-owner": "See the project hierarchy, resolve decisions, and accept epic outcomes.",
     epics: "Turn a product goal into dependency-ordered stories, review risks, and queue work.",
     backlog: "Draft, clarify, and approve individual tickets before handing them off to SDLC.",
     tickets: "Browse open GitHub issues, check readiness, and configure automatic planning intake.",
@@ -263,6 +265,23 @@ function App() {
     [connection, setConnection] = useState<"checking" | "online" | "offline">("checking"),
     [updated, setUpdated] = useState("");
   const online = connection === "online";
+  function openOwnerTarget(t:{target:'epic'|'ticket'|'run';id:string;repository:string}) {
+    if(t.repository!==selectedRepository()) {
+      sessionStorage.setItem('sdlc.owner-target',JSON.stringify(t));
+      sessionStorage.setItem('sdlc.repository',t.repository);
+      localStorage.setItem('sdlc.repository',t.repository);
+      window.location.hash=t.target==='epic'?'epics':t.target==='ticket'?'backlog':'runs';
+      window.location.reload();return;
+    }
+    if(t.target==='epic')openEpic(t.id);
+    else if(t.target==='ticket'){setBoardTicket(t.id);navigate('backlog');}
+    else {setSelected(t.id);setRun(null);navigate('runs');}
+  }
+  useEffect(()=>{
+    const raw=sessionStorage.getItem('sdlc.owner-target');
+    if(raw){sessionStorage.removeItem('sdlc.owner-target');try{const t=JSON.parse(raw);if(t.repository===selectedRepository()&&typeof t.id==='string'&&['epic','ticket','run'].includes(t.target))openOwnerTarget(t);}catch{/* Ignore an obsolete navigation hint. */}}
+  },[]);
+
   const connectionLabel = connection === "checking" ? "Connecting to services…" : "Connection unavailable";
   const connectionColor = connection === "checking" ? "" : online ? "green" : "orange";
   const [showForm, setShowForm] = useState(false),
@@ -461,6 +480,7 @@ function App() {
         </div>
         <nav className="workspace-nav" aria-label="Main navigation">
           <span className="nav-group">PLAN &amp; INTAKE</span>
+          <button className={"nav " + (workspace === "product-owner" ? "active" : "")} aria-current={workspace === "product-owner" ? "page" : undefined} onClick={()=>navigate("product-owner")}><Icon name="epics" />Product Owner</button>
           <button className={"nav " + (workspace === "epics" ? "active" : "")} aria-current={workspace === "epics" ? "page" : undefined} onClick={()=>navigate("epics")}><Icon name="epics" />Epics & Queue</button>
           <button className={"nav " + (showBacklog ? "active" : "")} aria-current={showBacklog ? "page" : undefined} onClick={()=>navigate("backlog")}><Icon name="backlog" />Backlog</button>
           <button className={"nav " + (showTickets ? "active" : "")} aria-current={showTickets ? "page" : undefined} onClick={()=>navigate("tickets")}><Icon name="ticket" />Ticket intake</button>
@@ -543,6 +563,7 @@ function App() {
             <button onClick={() => setError("")}>Dismiss</button>
           </div>
         )}
+        {workspace === "product-owner" && <ProductOwner onOpen={openOwnerTarget}/>}
         {workspace === "analytics" && <Analytics onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}}/>}
         {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
         {workspace === "repositories" && <div className="repo-governance-layout"><Repositories mode="workspace" initialSlug={manageRepoSlug} /><MergeSettings request={api}/></div>}
@@ -1010,7 +1031,7 @@ function App() {
         onClose={() => setPaletteOpen(false)}
         workspaces={WORKSPACES.map((id) => ({
           id,
-          title: {epics:"Epics & Queue",analytics:"Analytics",board:"Delivery Board",runs:"Workflow runs",backlog:"Product backlog",tickets:"Ticket intake",repositories:"Repositories",models:"Model configuration",health:"System health"}[id],
+          title: {"product-owner":"Product Owner",epics:"Epics & Queue",analytics:"Analytics",board:"Delivery Board",runs:"Workflow runs",backlog:"Product backlog",tickets:"Ticket intake",repositories:"Repositories",models:"Model configuration",health:"System health"}[id],
           subtitle: workspaceSubtitle[id],
         }))}
         runs={runs}
