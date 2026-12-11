@@ -16,6 +16,13 @@ def migrate(conn):
         signature_verified boolean NOT NULL, payload_digest text NOT NULL,
         outcome text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY(provider,delivery_id))""")
+    conn.execute(
+        "ALTER TABLE webhook_inbox ADD COLUMN IF NOT EXISTS repository text, ADD COLUMN IF NOT EXISTS ticket_key text, ADD COLUMN IF NOT EXISTS detail text"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS inbox_repository_recent ON webhook_inbox(repository,created_at DESC)"
+    )
+    conn.execute("INSERT INTO schema_versions VALUES (19) ON CONFLICT DO NOTHING")
     conn.execute("""CREATE TABLE IF NOT EXISTS external_tickets (
         repository text NOT NULL, provider text NOT NULL, external_id text NOT NULL,
         payload jsonb NOT NULL, observed_at timestamptz NOT NULL DEFAULT now(),
@@ -93,13 +100,16 @@ def observe(t, source, delivery=None):
         outcome = _observe(conn, t, source) if t else {"outcome": "ignored_event_or_scope"}
         if delivery:
             conn.execute(
-                "INSERT INTO webhook_inbox(provider,delivery_id,event_type,signature_verified,payload_digest,outcome) VALUES (%s,%s,%s,true,%s,%s)",
+                "INSERT INTO webhook_inbox(provider,delivery_id,event_type,signature_verified,payload_digest,outcome,repository,ticket_key,detail) VALUES (%s,%s,%s,true,%s,%s,%s,%s,%s)",
                 (
                     delivery["provider"],
                     delivery["id"],
                     delivery["event"],
                     delivery["digest"],
                     outcome["outcome"],
+                    t.repository if t else delivery.get("repository"),
+                    t.key if t else None,
+                    outcome.get("reason") or ". ".join(outcome.get("readiness", {}).get("reasons", [])),
                 ),
             )
         return outcome
@@ -129,7 +139,12 @@ def _observe(conn, t, source):
     if source != "manual" and (
         policy["mode"] != "auto_plan_on_ready_label" or policy["trigger_label"] not in t.labels
     ):
-        return {"outcome": "not_triggered", "readiness": ready}
+        reason = (
+            "Automatic intake was disabled at receipt."
+            if policy["mode"] == "manual_only"
+            else f"Apply the {policy['trigger_label']} label to request planning."
+        )
+        return {"outcome": "not_triggered", "readiness": ready, "reason": reason}
     from ..backlog.dependencies import gate_ticket
 
     try:
@@ -224,3 +239,16 @@ def freeze_dispatch(run_id, dispatch):
             "UPDATE ticket_intakes SET dispatch=COALESCE(dispatch,%s),status='dispatching' WHERE id=%s RETURNING dispatch",
             (Jsonb(dispatch), run_id),
         ).fetchone()[0]
+
+
+def recent_deliveries(repository):
+    with connection() as conn:
+        rows = conn.execute(
+            """SELECT provider,event_type,ticket_key,created_at,outcome,detail FROM webhook_inbox
+               WHERE repository=%s ORDER BY created_at DESC,delivery_id DESC LIMIT 30""",
+            (repository,),
+        )
+        return [
+            dict(zip(("provider", "event", "key", "received_at", "outcome", "detail"), row, strict=True))
+            for row in rows
+        ]

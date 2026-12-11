@@ -2,12 +2,17 @@
 
 import json
 import os
+import re
 
 from .models import ticket
 
 
 def adf_text(node):
     if isinstance(node, str):
+        # Jira Cloud issue webhooks can serialize rich text as Jira wiki markup.
+        if re.search(r"^h[1-6]\. +", node, re.MULTILINE):
+            body = re.sub(r"^# +", "- ", node, flags=re.MULTILINE)
+            return re.sub(r"^h([1-6])\. +", lambda m: "#" * int(m[1]) + " ", body, flags=re.MULTILINE)
         return node
     if not isinstance(node, dict):
         return ""

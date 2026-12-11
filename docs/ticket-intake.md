@@ -140,3 +140,12 @@ by forwarding its port. Do not grant Issues write merely for this read-only inta
 
 See [Milestone 1 intake validation](ticket-intake-validation.md) for exact tests, deployment
 results and changed files. No live paid model calls are needed to validate these controls.
+
+In Ticket intake, **External ticket connections** shows the deployment webhook destination,
+configured team/project and whether signing credentials are present. Select the destination
+repository to inspect the applicable trigger policy. Settings describe local configuration;
+confirm provider connectivity by sending a signed event. **Refresh intake status** shows the
+latest 30 signed receipts for the selected repository, with their original processing reasons.
+Retries of the same delivery retain one receipt. Older receipts without routing metadata and
+rejected signatures are excluded. Jira and Linear runs show the source issue key on the
+Delivery Board and a source link in the history drawer and run detail when an HTTPS URL is supplied.

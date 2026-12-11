@@ -39,6 +39,12 @@ async def get_config():
         **await asyncio.to_thread(store.config),
         "watcher": await asyncio.to_thread(store.watcher),
         "template": TEMPLATE,
+        "webhook_route": {
+            "repository": os.getenv("TICKET_REPOSITORY", ""),
+            "jira_project": os.getenv("TICKET_JIRA_PROJECT_KEY", ""),
+            "jira_url_configured": os.getenv("TICKET_JIRA_BASE_URL", "").startswith("https://"),
+            "linear_team": os.getenv("TICKET_LINEAR_TEAM_ID", ""),
+        },
         "webhooks_configured": {
             p: bool(os.environ.get(f"TICKET_{p.upper()}_WEBHOOK_SECRET")) for p in PROVIDERS
         },
@@ -94,6 +100,13 @@ async def browse(request: Request):
 @router.post("/v1/tickets/github/start", status_code=202)
 async def start(body: StartTicket, request: Request):
     return await broker(request, {"action": "start", **body.model_dump()})
+
+
+@router.get("/v1/tickets/deliveries")
+async def deliveries():
+    from ..repositories.context import selected
+
+    return await asyncio.to_thread(store.recent_deliveries, selected() or os.getenv("TICKET_REPOSITORY", ""))
 
 
 @router.get("/v1/tickets/intakes")
@@ -174,6 +187,7 @@ async def webhook(provider: str, request: Request):
                     "webhook",
                     {
                         "provider": provider,
+                        "repository": repository,
                         "id": delivery,
                         "event": event,
                         "digest": hashlib.sha256(raw).hexdigest(),
@@ -183,7 +197,13 @@ async def webhook(provider: str, request: Request):
             store.observe,
             t,
             "webhook",
-            {"provider": provider, "id": delivery, "event": event, "digest": hashlib.sha256(raw).hexdigest()},
+            {
+                "provider": provider,
+                "repository": repository,
+                "id": delivery,
+                "event": event,
+                "digest": hashlib.sha256(raw).hexdigest(),
+            },
         )
     except SignatureError as exc:
         raise HTTPException(403, str(exc)) from None

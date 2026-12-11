@@ -1,12 +1,12 @@
 import fnmatch
-import os
 import re
 from pathlib import PurePosixPath
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-PILOT = os.environ.get("TICKET_REPOSITORY", "example/task-tracker-pilot")
+# Legacy unscoped records belong to the original pilot regardless of webhook routing.
+PILOT = "example/task-tracker-pilot"
 PROTECTED = [
     ".github/**",
     "Dockerfile*",

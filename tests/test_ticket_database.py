@@ -131,3 +131,20 @@ def test_concurrent_dispatch_freezes_one_snapshot():
     with ThreadPoolExecutor(max_workers=8) as pool:
         snapshots = list(pool.map(lambda n: store.freeze_dispatch(r["id"], {"model": n}), range(16)))
     assert all(s == snapshots[0] for s in snapshots)
+
+
+def test_delivery_diagnostics_scope_redaction_and_replay(monkeypatch):
+    import asyncio
+
+    from sdlc_platform.tickets.routes import deliveries
+
+    monkeypatch.setenv("TICKET_REPOSITORY", "o/r")
+    t = ready().model_copy(update={"provider": "jira", "key": "TASK-42"})
+    delivery = {"provider": "jira", "id": "delivery", "event": "jira:issue_updated", "digest": "digest"}
+    store.observe(t, "webhook", delivery)
+    store.observe(t, "webhook", delivery)
+    rows = asyncio.run(deliveries())
+    assert len(rows) == 1 and rows[0]["key"] == "TASK-42"
+    assert rows[0]["outcome"] == "not_triggered" and "disabled" in rows[0]["detail"]
+    assert "body" not in rows[0] and "digest" not in rows[0]
+    assert store.recent_deliveries("elsewhere/repo") == []

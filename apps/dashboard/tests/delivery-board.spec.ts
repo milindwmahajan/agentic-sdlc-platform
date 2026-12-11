@@ -252,3 +252,15 @@ test('expand all columns, compact cards, completed-column cap, and wide layout w
   }
  }
 });
+
+test('external ticket identity follows a run from its board card to its evidence',async({page})=>{
+ const ticket={provider:'linear',key:'OPS-42',url:'https://linear.app/example/issue/OPS-42'};
+ await open(page,{runs:[run('external','planning',{ticket})],items:[]});
+ const card=page.locator('[data-run-id="external"]');
+ await expect(card).toContainText('Linear · OPS-42');
+ await card.click();
+ const history=page.getByRole('region',{name:'Ticket transition history'});
+ await expect(history.getByRole('link',{name:/OPS-42/})).toHaveAttribute('href',ticket.url);
+ await history.getByRole('button',{name:'Open run, approvals & evidence'}).click();
+ await expect(page.getByRole('link',{name:/Linear · OPS-42/})).toHaveAttribute('href',ticket.url);
+});
