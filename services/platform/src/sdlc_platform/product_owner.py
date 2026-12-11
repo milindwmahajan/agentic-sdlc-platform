@@ -93,7 +93,13 @@ def project_save(data, key=None, revision=None):
 
 def story_view(t, runs, pending):
     attempts = [
-        r for r in runs if r.get("backlog_item_id") == t["id"] and r.get("repository") == t["repository"]
+        r
+        for r in runs
+        if r.get("repository") == t["repository"]
+        and (
+            r.get("backlog_item_id") == t["id"]
+            or (not r.get("backlog_item_id") and r["id"] == t.get("run_id"))
+        )
     ]
     current = next((r for r in attempts if r.get("approved_revision") == t["revision"]), None)
     active = any(r["state"] not in TERMINAL for r in attempts) or t["id"] in pending
@@ -159,11 +165,19 @@ def overview(c):
         stories.sort(key=lambda t: ({"high": 0, "medium": 1, "low": 2}[t["priority"]], t["title"], t["id"]))
         completed = sum(t["merged"] for t in stories)
         lifecycle = deliveries.get(e["id"], {"revision": 0, "state": "open", "history": []})
+        missing_ids = sorted(set(e.get("items", [])) - {t["id"] for t in stories})
+        blockers = [f"Missing materialized story: {item_id}" for item_id in missing_ids]
+        blockers.extend(f"Ongoing or unconfirmed work: {t['title']}" for t in stories if t["active"])
+        if e["id"] in generation_pending:
+            blockers.append("Epic planning is pending or awaiting reconciliation.")
+        if e["state"] != "materialized" or not stories:
+            blockers.append("Create the approved stories before accepting delivery.")
+        closure_available = lifecycle["state"] == "open" and not blockers
         state = (
             lifecycle["state"]
             if lifecycle["state"] != "open"
             else "ready_for_closure"
-            if stories and completed == len(stories) and not any(t["active"] for t in stories)
+            if closure_available and completed == len(stories)
             else "in_progress"
             if e["state"] == "materialized"
             else e["state"]
@@ -184,11 +198,8 @@ def overview(c):
             "total": len(stories),
             "delivery": lifecycle,
             "generation_pending": e["id"] in generation_pending,
-            "closure_available": e["state"] == "materialized"
-            and e["id"] not in generation_pending
-            and bool(stories)
-            and set(e.get("items", [])) <= {t["id"] for t in stories}
-            and not any(t["active"] for t in stories),
+            "closure_available": closure_available,
+            "closure_blockers": blockers,
         }
         value["snapshot_digest"] = digest(value)
         views.append(value)
