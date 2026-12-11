@@ -153,6 +153,17 @@ def test_normalization(provider, configured):
     assert readiness(t)["ready"] and t.labels == ["ready-for-ai"] and t.provider == provider
 
 
+@pytest.mark.parametrize("marker", ["*", "#"])
+def test_jira_cloud_wiki_description_passes_readiness(configured, marker):
+    event = payload("jira")
+    event["issue"]["fields"]["description"] = (
+        f"h1. Requirement\n\nShow signed receipts.\n\nh2. Acceptance Criteria\n\n{marker} Record the issue key."
+    )
+    result = PROVIDERS["jira"].normalize(event, "o/r")
+    assert readiness(result)["ready"]
+    assert result.acceptance_criteria == ["Record the issue key."]
+
+
 def test_jira_adf_headings_and_lists():
     doc = {
         "type": "doc",
