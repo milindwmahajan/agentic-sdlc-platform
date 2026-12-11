@@ -41,6 +41,22 @@ def ready(slug="team/one"):
     )
 
 
+def test_webhook_route_does_not_inherit_seed_preflight(monkeypatch):
+    monkeypatch.setenv("TICKET_REPOSITORY", "team/other")
+    with connection() as c:
+        c.execute(
+            "INSERT INTO repositories SELECT 'team/other',revision,payload FROM repositories WHERE slug=%s",
+            (PILOT,),
+        )
+    migrate()
+    destination = store.get("team/other")
+    assert destination["slug"] == "team/other" and destination["status"] == "draft"
+    assert "execution" not in destination
+    assert store.get(PILOT)["status"] == "ready"
+    migrate()
+    assert store.get("team/other") == destination
+
+
 def test_seed_is_backward_compatible_and_migration_does_not_overwrite():
     assert store.get(PILOT)["status"] == "ready"
     original = store.get(PILOT)["execution"]

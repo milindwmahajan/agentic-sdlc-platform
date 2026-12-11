@@ -28,7 +28,15 @@ def migrate(conn):
             "message": "Existing operator-validated pilot preserved. Run Doctor to refresh capabilities.",
         },
     )
-    conn.execute("INSERT INTO repositories VALUES (%s,1,%s) ON CONFLICT DO NOTHING", (PILOT, Jsonb(seed)))
+    # Older versions could seed a webhook destination with another repository's
+    # validated execution profile. Require preflight for that destination.
+    conn.execute("""UPDATE repositories SET revision=revision+1,
+        payload=(payload - 'execution') || jsonb_build_object(
+            'slug',slug,'revision',revision+1,'status','draft','doctor',NULL)
+        WHERE slug <> payload->>'slug' AND payload->'doctor'->>'seeded'='true'""")
+    conn.execute(
+        "INSERT INTO repositories VALUES (%s,1,%s) ON CONFLICT DO NOTHING", (seed["slug"], Jsonb(seed))
+    )
     conn.execute("""CREATE TABLE IF NOT EXISTS repository_run_slots (
         repository text PRIMARY KEY, run_id text UNIQUE NOT NULL, request_digest text NOT NULL)""")
     if not conn.execute("SELECT 1 FROM schema_versions WHERE version=9").fetchone():

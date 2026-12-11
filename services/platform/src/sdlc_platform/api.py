@@ -242,7 +242,7 @@ async def local_only(request: Request, call_next):
     if not selected_repository and os.environ.get("SDLC_REPOSITORY_REGISTRY") == "1":
         from .repositories.models import PILOT
 
-        selected_repository = PILOT
+        selected_repository = os.environ.get("TICKET_REPOSITORY") or PILOT
     if selected_repository and not request.url.path.startswith(
         (
             "/api/webhooks/",
