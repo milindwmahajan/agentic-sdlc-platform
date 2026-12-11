@@ -73,6 +73,9 @@ def migrate():
         from .dispatch import migrate as migrate_dispatch
 
         migrate_dispatch(conn)
+        from .product_owner import migrate as migrate_product_owner
+
+        migrate_product_owner(conn)
         conn.execute("""CREATE TABLE IF NOT EXISTS model_endpoints (
             id text PRIMARY KEY,
             display_name text NOT NULL,

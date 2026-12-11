@@ -52,6 +52,8 @@ def listing(repository):
             )
         ]
         for e in values:
+            delivery = c.execute("SELECT payload FROM epic_delivery WHERE id=%s", (e["id"],)).fetchone()
+            e["delivery"] = delivery[0] if delivery else {"state": "open", "revision": 0}
             job = c.execute(
                 "SELECT id,status,result FROM backlog_jobs WHERE kind='epic_ai' AND payload->>'epic_id'=%s ORDER BY created_at DESC LIMIT 1",
                 (e["id"],),
@@ -86,6 +88,9 @@ def create(goal, repository):
 
 
 def editable(c, e, revision):
+    from ..product_owner import ensure_open
+
+    ensure_open(c, e["id"])
     if e["revision"] != revision:
         raise backlog.Conflict("Epic changed; refresh before continuing")
     if e["state"] == "materialized":

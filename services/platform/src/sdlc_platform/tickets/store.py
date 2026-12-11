@@ -75,7 +75,11 @@ def save_config(value, revision):
 
 def observe(t, source, delivery=None):
     """Inbox receipt, newest observation and unique planning intent commit atomically."""
+    from ..backlog.store import locked
+
     with connection() as conn:
+        # Match direct handoff lock order: backlog/epic governance, then intake.
+        locked(conn)
         conn.execute("SELECT pg_advisory_xact_lock(7392405)")
         if delivery:
             row = conn.execute(

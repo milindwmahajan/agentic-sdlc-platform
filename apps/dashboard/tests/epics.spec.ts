@@ -51,7 +51,7 @@ test('sample stays local, preserves proposal on create, and exposes dependency w
 test('lifecycle navigation remains ordered and journey links navigate',async({page})=>{
  await setup(page);
  const names=await page.getByRole('navigation',{name:'Main navigation',exact:true}).getByRole('button').allTextContents();
- expect(names.slice(0,3)).toEqual(['Epics & Queue','Backlog','Ticket intake']);
+ expect(names.slice(0,4)).toEqual(['Product Owner','Epics & Queue','Backlog','Ticket intake']);
  const journey=page.getByRole('navigation',{name:'SDLC journey'});
  await expect(journey.getByRole('button')).toHaveCount(6);
  await journey.getByRole('button',{name:/Backlog & Queue/}).click();

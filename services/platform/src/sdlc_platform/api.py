@@ -170,6 +170,9 @@ app.include_router(backlog_router)
 from .epics.routes import router as epics_router
 
 app.include_router(epics_router)
+from .product_owner import router as product_owner_router
+
+app.include_router(product_owner_router)
 from .prs.routes import router as pr_router
 from .prs.store import overlay as pr_overlay
 
@@ -241,7 +244,14 @@ async def local_only(request: Request, call_next):
 
         selected_repository = PILOT
     if selected_repository and not request.url.path.startswith(
-        ("/api/webhooks/", "/v1/webhooks/", "/v1/auth/", "/v1/repositories", "/v1/health")
+        (
+            "/api/webhooks/",
+            "/v1/webhooks/",
+            "/v1/auth/",
+            "/v1/repositories",
+            "/v1/product-owner",
+            "/v1/health",
+        )
     ):
         try:
             selected_profile = await asyncio.to_thread(repository_execution, selected_repository)

@@ -387,3 +387,40 @@ Direct live runs save their frozen input, model selection, request digest, queue
 Backlog search queries the full repository backlog. The UI exposes the total and a Load older tickets action beyond the first 200 records; status counts refer to loaded tickets. Refresh polling preserves loaded pages and unsaved edits. A direct ticket link loads the ticket even when it is outside the initial page.
 
 Approval labels follow the frozen run policy. System health reports the active repository policy. Manual approval is the default; explicitly configured clear-plan auto-approval must not be described as mandatory human approval.
+
+## Product Owner workspace — project visibility and epic acceptance
+
+Open **Product Owner** in the sidebar. This is a cross-repository portfolio for the
+current single-owner/operator deployment, not a new tenant or permission boundary.
+Create a project with a business outcome and owner, and assign existing epics. Each
+epic belongs to at most one project; unassigned epics and standalone stories remain
+visible. Expand **Project hierarchy** to inspect stories, acceptance criteria,
+dependencies, the current ticket revision's live run, and confirmed merge status.
+Simulations never count as delivered work. **Decisions** opens the existing epic,
+ticket or run review screen; viewing an item never starts paid work or grants approval.
+
+**Epic acceptance** records a separate Product Owner decision:
+
+- **Accept and close** requires explicit confirmation of every business success
+  criterion, an acceptance summary, and a recorded reason for every unfinished story
+  being deferred. Ongoing/unconfirmed runs, queued intake and pending generation or
+  publication block closure. Missing materialized stories also block closure.
+- **Cancel epic** records why the goal is no longer pursued; it does not mark stories
+  delivered. Resolve ongoing work before cancellation.
+- **Reopen epic** records a reason and retains the decision history. It does not
+  re-approve edited tickets or execution plans.
+
+Closure binds to an evidence snapshot digest. Changed story revisions, run state or
+merge evidence require a fresh review. Routine PR poll timestamps do not invalidate
+unchanged evidence. Concurrent decisions use a shared PostgreSQL lock; stale submissions
+return 409. Closed/cancelled epics block story edits, intake, handoff, publishing,
+retry and recovery until reopened. Deferred work stays unfinished rather than being
+silently marked complete. An external human can still change or merge a GitHub PR;
+epic closure is an application governance decision, not GitHub branch protection.
+
+Projects use compare-and-swap revisions. Epic planning states and their approvals
+remain unchanged; a separate delivery lifecycle and actor-attributed audit records
+store closure/cancellation/reopening. The overview refreshes every 15 seconds.
+Business acceptance is a human assertion, not an automated proof of deployment or
+customer value. This first portfolio view has no team RBAC, project-level authorization,
+sprint planning, or external Jira/Linear epic synchronization.

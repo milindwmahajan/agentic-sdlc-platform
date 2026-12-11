@@ -62,6 +62,9 @@ def blockers(c, item):
 
 
 def require(c, item):
+    from ..product_owner import ensure_open
+
+    ensure_open(c, item.get("epic_id"))
     reasons = blockers(c, item)
     if reasons:
         raise Conflict("Blocked by dependencies: " + "; ".join(reasons))
@@ -114,6 +117,11 @@ def queue(repository):
                 "SELECT payload FROM backlog_items WHERE payload->>'repository'=%s", (repository,)
             )
         ]
+        closed_epics = {
+            r[0]: r[1]["state"]
+            for r in c.execute("SELECT id,payload FROM epic_delivery")
+            if r[1]["state"] in {"closed", "cancelled"}
+        }
         entries = []
         for i in items:
             if i["state"] in {"archived", "rejected"}:
@@ -155,6 +163,9 @@ def queue(repository):
                 group = "in_progress"
             else:
                 group = "approval"
+            if i.get("epic_id") in closed_epics and group != "completed":
+                group = "blocked"
+                reasons.append("Epic is " + closed_epics[i["epic_id"]] + "; reopen it in Product Owner first")
             entries.append(
                 {
                     "id": i["id"],

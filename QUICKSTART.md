@@ -221,3 +221,14 @@ attempts are hidden by default with a visible count; uncheck the historical filt
 Existing standalone backlog items remain usable. Their free-text Dependencies field is not automatically
 converted into enforced links; use **Structured dependencies** in the ticket editor to review and save
 those links. This changes the requirement revision and requires fresh ticket approval.
+
+### Review a project and close an epic
+
+Open **Product Owner** in the sidebar, select **New project**, and group your existing
+epics around a business outcome. Expand an epic in **Project hierarchy** to inspect
+stories and dependencies; **Decisions** takes you to the existing approval screens.
+Choose **Review epic outcome** when you are ready to accept delivery. Confirm the
+success criteria, document any unfinished-story deferrals, and submit an acceptance
+summary. Ongoing or unconfirmed work must be resolved first. Closed/cancelled epics
+must be reopened before their stories can start or change. This view spends no model
+tokens and does not merge or deploy code.
