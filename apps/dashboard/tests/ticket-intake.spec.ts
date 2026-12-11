@@ -35,3 +35,18 @@ test('automatic intake requires paid planning acknowledgement and fits mobile',a
 test('existing run status prevents a duplicate start',async({page})=>{
  await setup(page,[{...ready,existing_run:{id:'ticket-old',status:'awaiting_plan_approval'}}]);await page.getByRole('button',{name:'Browse Open Issues'}).click();await expect(page.getByText('Existing run: awaiting plan approval',{exact:true})).toBeVisible();await page.getByRole('button',{name:'Select #7'}).click();await expect(page.getByRole('button',{name:'Start planning for selected ticket'})).toBeDisabled();
 });
+
+test('external route mismatch and signed delivery guidance are visible',async({page})=>{
+ await page.route('**/v1/**',r=>{
+  const path=new URL(r.request().url()).pathname;
+  const json=path.endsWith('/tickets/config')?{mode:'manual_only',webhook_route:{repository:'other/repo',jira_project:'TASK',linear_team:'team'},webhooks_configured:{jira:true}}:
+   path.endsWith('/tickets/deliveries')?[{provider:'jira',key:'TASK-42',received_at:'2026-12-01T12:00:00Z',outcome:'not_ready',detail:'Add an explicit list under ## Acceptance Criteria'}]:path.endsWith('/health')?{status:'ok'}:[];
+  return r.fulfill({json});
+ });
+ await page.goto('/#tickets');
+ const panel=page.getByRole('region',{name:'External ticket connections'});
+ await expect(panel).toContainText('other/repo');
+ await expect(panel).toContainText('active repository differs');
+ await expect(panel).toContainText('TASK-42');
+ await expect(panel).toContainText('Add an explicit list');
+});

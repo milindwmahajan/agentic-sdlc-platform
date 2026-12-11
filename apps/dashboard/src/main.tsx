@@ -1,3 +1,4 @@
+import {ExternalTicket,externalKey} from './ExternalTicket';
 import {GettingStarted} from './GettingStarted';
 import {CommandPalette} from './CommandPalette';
 import {PRSummary} from './PRSummary';
@@ -42,7 +43,7 @@ type Run = {
   recovery_run_id?: string;
   base?: string;
   pr?: { url: string; number: number; candidate: string } | null;
-  ticket?: { url: string; number: number } | null;
+  ticket?: { provider?:string;key?:string;url: string; number: number } | null;
   plan_approval_mode?: "manual"|"auto_when_clear";
   merge_policy?: {mode:"manual"|"automatic";revision:number};
   merge_result?: {sha:string};
@@ -747,7 +748,7 @@ function App() {
                 >
                   <span className={"status-dot " + r.state} />
                   <div>
-                    <strong>{r.title}</strong>
+                    <strong>{r.title}</strong>{externalKey(r.ticket)&&<small>{externalKey(r.ticket)}</small>}
                     <span>{label(r.state)}</span>
                     <small>
                       {r.mode === "live" ? "LIVE" : "SIMULATION"} · Revision {r.revision} · generation {r.generation}
@@ -794,7 +795,7 @@ function App() {
                       {isLive ? "LIVE" : "SIMULATED"} · <code>{run.candidate || "No candidate yet"}</code>
                     </span>
                   </div>
-                  <h2 className="run-title">{run.title}</h2>
+                  <h2 className="run-title">{run.title}</h2><ExternalTicket ticket={run.ticket}/>
                   <p>{run.requirement}</p>
                   {isLive && <p className="run-provenance">Repository: {run.repository}<br />Base: {run.base || "Reading repository…"}</p>}
                   {run.pr && <div className="pr-unified-stack">

@@ -1,3 +1,4 @@
+import {selectedRepository} from './repository';
 import {Select} from "./Select";
 import React, {useEffect,useState} from 'react';
 
@@ -9,7 +10,8 @@ async function request(path:string,body?:unknown){
 export function TicketIntake({onStarted,onOpenRun}:{onStarted:(id:string)=>void;onOpenRun?:(id:string)=>void}){
  const [config,setConfig]=useState<any>(null),[mode,setMode]=useState('manual_only'),[label,setLabel]=useState('ready-for-ai'),[interval,setIntervalValue]=useState(60);
  const [issues,setIssues]=useState<Ticket[]|null>(null),[issueQuery,setIssueQuery]=useState(''),[selected,setSelected]=useState<Ticket|null>(null),[message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[ack,setAck]=useState(false),[intakes,setIntakes]=useState<any[]>([]),[startedRunId,setStartedRunId]=useState<string|null>(null);
- async function load(){setError('');try{const c=await request('/config');setConfig(c);setMode(c.mode||'manual_only');setLabel(c.trigger_label||'ready-for-ai');setIntervalValue(c.poll_interval||60);const ints=await request('/intakes');setIntakes(Array.isArray(ints)?ints:[]);}catch(e){setError((e as Error).message);}}
+ const [deliveries,setDeliveries]=useState<{provider:string;key:string|null;event:string;received_at:string;outcome:string;detail:string}[]>([]);
+ async function load(){setError('');try{const c=await request('/config');setConfig(c);setMode(c.mode||'manual_only');setLabel(c.trigger_label||'ready-for-ai');setIntervalValue(c.poll_interval||60);const ints=await request('/intakes');setIntakes(Array.isArray(ints)?ints:[]);if(c.webhook_route){const rows=await request('/deliveries');setDeliveries(Array.isArray(rows)?rows:[]);}}catch(e){setError((e as Error).message);}}
  useEffect(()=>{void load();},[]);
  async function browse(){setBusy(true);setError('');setSelected(null);try{setIssues((await request('/github/issues')).issues);}catch(e){setError((e as Error).message);setIssues(null);}finally{setBusy(false);}}
  async function save(){setBusy(true);setError('');setStartedRunId(null);try{const c=await request('/config',{mode,trigger_label:label,poll_interval:interval,expected_revision:config.revision});setConfig({...config,...c});setAck(false);setMessage('Intake configuration saved. Human plan approval and manual merge remain required.');}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
@@ -21,6 +23,15 @@ export function TicketIntake({onStarted,onOpenRun}:{onStarted:(id:string)=>void;
  {error&&<p className="error" role="alert">{error}</p>}{message&&<div className="notice status-banner" role="status"><span>{message}</span>{startedRunId&&onOpenRun&&<button type="button" onClick={()=>onOpenRun(startedRunId)}>Open workflow run →</button>}</div>}
  <div className="ticket-intake-grid"><div className="ticket-intake-main">
  <div className="actions"><button className="primary" disabled={busy} onClick={browse}>Browse Open Issues</button><button disabled={busy} onClick={load}>Refresh intake status</button></div>
+ {config?.webhook_route&&<section aria-label="External ticket connections"><h3>Jira and Linear intake</h3>
+ <p>Webhook destination: <strong>{config.webhook_route.repository||'Unconfigured'}</strong></p>
+ {selectedRepository()!==config.webhook_route.repository?<p role="status" className="warning">The active repository differs from the webhook destination. Select the destination to review its trigger policy, or update deployment routing.</p>:<p>Trigger policy: {config.mode==='manual_only'?'Manual only':config.trigger_label}</p>}
+ <p>Jira project: {config.webhook_route.jira_project||'Missing'} · Signing secret: {config.webhooks_configured?.jira?'Set':'Missing'} · Site URL: {config.webhook_route.jira_url_configured?'Set':'Missing'}</p>
+ <p>Linear team: {config.webhook_route.linear_team||'Missing'} · Signing secret: {config.webhooks_configured?.linear?'Set':'Missing'}</p>
+ <p>Create issues in your tracker. Studio tracks engineering progress on its Delivery Board. External board transitions and epic membership are managed separately.</p>
+ <h4>Recent signed deliveries · {selectedRepository()}</h4>
+ {deliveries.length===0?<p>No recorded deliveries for this repository since diagnostics were enabled.</p>:<ul>{deliveries.map((d,i)=><li key={i}><strong>{d.provider} · {d.key||d.event}</strong> · {new Date(d.received_at).toLocaleString()} · {d.outcome.replaceAll('_',' ')}<p>{d.detail||({queued:'Follow the run in Recent ticket intake.',duplicate_ticket:'This ticket revision already has an intake.',ignored_event_or_scope:'Check the configured project or team and event subscription.',stale_event:'A newer ticket update has already been received.'} as Record<string,string>)[d.outcome]}</p></li>)}</ul>}
+ </section>}
  {issues!==null&&<div aria-label="Open GitHub issues">
   {issues.length>0&&<input type="search" aria-label="Filter open GitHub issues" placeholder="Filter issues by title or label…" value={issueQuery} onChange={e=>setIssueQuery(e.target.value)}/>}
   {issues.length===0?<p>No open GitHub issues. Create an issue using the template below, then refresh.</p>:visibleIssues&&visibleIssues.length===0?<p className="helper">No open issues match “{issueQuery}”.</p>:(visibleIssues||[]).map(t=><article key={t.external_id} data-tone={t.readiness.ready?'mint':'warm'} className="ticket-card"><strong>{t.key} · {t.title}</strong><p>{t.labels.join(', ')||'No labels'} · <b>{t.readiness.status}</b></p>{t.existing_run&&<div className="actions"><p>Existing run: {t.existing_run.status.replaceAll('_',' ')}</p>{onOpenRun&&<button type="button" onClick={()=>onOpenRun(t.existing_run!.id)}>Open run →</button>}</div>}<button disabled={busy} onClick={()=>setSelected(t)}>Select {t.key}</button></article>)}
