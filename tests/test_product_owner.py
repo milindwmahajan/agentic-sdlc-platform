@@ -353,6 +353,33 @@ def test_recovery_respects_epic_closure_and_poll_timestamp_is_not_stale_evidence
 
 def test_missing_materialized_story_blocks_acceptance():
     e = materialized()
+    merge(backlog.get(e["items"][1]))
     with connection() as c:
         c.execute("DELETE FROM backlog_items WHERE id=%s", (e["items"][0],))
     assert not view(e["id"])["closure_available"]
+    assert view(e["id"])["state"] == "in_progress"
+    assert not any(d["kind"] == "close_epic" for d in po.read()["decisions"])
+
+
+def test_ticket_side_run_link_blocks_closure_without_revision_evidence():
+    epic = materialized()
+    item = backlog.get(epic["items"][0])
+    item["run_id"] = "older-live-run"
+    with connection() as c:
+        backlog.write(c, item)
+    run = {
+        "id": item["run_id"],
+        "revision": 1,
+        "repository": item["repository"],
+        "mode": "live",
+        "state": "implementing",
+    }
+    save_snapshot(run)
+    current = view(epic["id"])
+    assert not current["closure_available"]
+    for action in ("close", "cancel"):
+        with pytest.raises(backlog.Conflict, match="Ongoing"):
+            po.decide(epic["id"], command(current).model_copy(update={"action": action}))
+    assert not po.story_view(item, [{**run, "state": "pr_merged"}], set())["merged"]
+    assert not po.story_view(item, [{**run, "repository": "other/repo"}], set())["active"]
+    assert not po.story_view(item, [{**run, "backlog_item_id": "other-ticket"}], set())["active"]
