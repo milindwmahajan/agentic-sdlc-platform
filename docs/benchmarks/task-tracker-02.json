@@ -1,0 +1,136 @@
+{
+  "repository": "milindwmahajan/task-tracker-pilot",
+  "base": "00f4bd4b61c01d95f4b93c3218dec9842ba00d47",
+  "goal": {
+    "title": "Prioritize and measure overdue work",
+    "outcome": "Identify urgent tasks on a chosen reporting date without changing existing task contracts.",
+    "success_criteria": [
+      "All existing tests remain unchanged and pass.",
+      "Lists and totals agree for identical snapshots.",
+      "All five features pass independent checks without manual source edits."
+    ],
+    "out_of_scope": "",
+    "constraints": "Single-process in-memory API. Keep existing dependencies, limits and locking. No wall clock or external services."
+  },
+  "proposal": {
+    "tickets": [
+      {
+        "key": "T1",
+        "draft": {
+          "title": "Set task priority",
+          "requirement": "PUT /tasks/{task_id}/priority with a strict JSON priority of low, normal or high. Return the id and priority. Default to normal.",
+          "acceptance_criteria": [
+            "Repeating a write is idempotent. Rename and completion preserve metadata.",
+            "Reject extra fields or unknown values with 422. Unknown UUID returns 404.",
+            "Preserve existing routes, response shapes and all original tests."
+          ],
+          "constraints": "Single-process in-memory API. Keep existing dependencies, limits and locking. No wall clock or external services."
+        },
+        "sequence": 1
+      },
+      {
+        "key": "T2",
+        "draft": {
+          "title": "Set or clear due dates",
+          "requirement": "PUT /tasks/{task_id}/due-date accepts a required due_date field containing a valid YYYY-MM-DD calendar date or null. Return id and due_date.",
+          "acceptance_criteria": [
+            "Reject impossible dates, datetimes and extra fields with 422. Unknown UUID returns 404.",
+            "Clearing a due date twice succeeds. Deleting a task removes both kinds of metadata.",
+            "Preserve existing routes, response shapes and all original tests."
+          ],
+          "constraints": "Single-process in-memory API. Keep existing dependencies, limits and locking. No wall clock or external services."
+        },
+        "blocked_by": [
+          {
+            "key": "T1",
+            "reason": "Build on the preceding metadata or query contract."
+          }
+        ],
+        "sequence": 2
+      },
+      {
+        "key": "T3",
+        "draft": {
+          "title": "List overdue work",
+          "requirement": "GET /productivity/overdue requires an explicit as_of calendar date. Return an insertion-ordered array of task id, title, status, priority and due_date records.",
+          "acceptance_criteria": [
+            "Only todo tasks due strictly before as_of qualify. Exclude undated tasks and tasks due on as_of.",
+            "Completing, reopening and deleting tasks update membership. Missing or malformed as_of returns 422.",
+            "Preserve existing routes, response shapes and all original tests."
+          ],
+          "constraints": "Single-process in-memory API. Keep existing dependencies, limits and locking. No wall clock or external services."
+        },
+        "blocked_by": [
+          {
+            "key": "T2",
+            "reason": "Build on the preceding metadata or query contract."
+          }
+        ],
+        "sequence": 3
+      },
+      {
+        "key": "T4",
+        "draft": {
+          "title": "Filter and sort overdue tasks",
+          "requirement": "Extend /productivity/overdue with optional priority and sort. Allow insertion (default), due_date ascending and priority high first. Apply offset and limit after filtering and sorting.",
+          "acceptance_criteria": [
+            "Equal values retain insertion order. Filtering without sort preserves prior results.",
+            "Use the existing list pagination bounds. Reject unknown priorities or sort modes with 422.",
+            "Preserve existing routes, response shapes and all original tests."
+          ],
+          "constraints": "Single-process in-memory API. Keep existing dependencies, limits and locking. No wall clock or external services."
+        },
+        "blocked_by": [
+          {
+            "key": "T3",
+            "reason": "Build on the preceding metadata or query contract."
+          }
+        ],
+        "sequence": 4
+      },
+      {
+        "key": "T5",
+        "draft": {
+          "title": "Summarize overdue tasks",
+          "requirement": "GET /productivity/summary accepts required as_of and optional priority with the same validation and overdue predicate. Use one snapshot and ignore pagination.",
+          "acceptance_criteria": [
+            "Return low, normal, high and total counts. Unmatched buckets are zero and total equals their sum.",
+            "For the same snapshot and filters the total equals the unpaginated overdue list length. Invalid input returns 422.",
+            "Preserve existing routes, response shapes and all original tests."
+          ],
+          "constraints": "Single-process in-memory API. Keep existing dependencies, limits and locking. No wall clock or external services."
+        },
+        "blocked_by": [
+          {
+            "key": "T4",
+            "reason": "Build on the preceding metadata or query contract."
+          }
+        ],
+        "sequence": 5
+      }
+    ],
+    "risks": [
+      {
+        "failure": "A new test blocks later optional parameters.",
+        "mitigation": "Assert required behavior and allow planned extensions.",
+        "verification": "Replay all previous tests after each change.",
+        "owner": "Test author",
+        "severity": "high",
+        "affects": [
+          "T3",
+          "T4"
+        ]
+      },
+      {
+        "failure": "Summary drifts from filtered results.",
+        "mitigation": "Share one predicate and read under the store lock.",
+        "verification": "Check boundaries and counts across concurrent changes.",
+        "owner": "Implementer",
+        "severity": "high",
+        "affects": [
+          "T5"
+        ]
+      }
+    ]
+  }
+}

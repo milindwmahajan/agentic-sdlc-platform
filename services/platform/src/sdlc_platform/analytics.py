@@ -215,6 +215,48 @@ def revision_delivery(cohort):
     return {"counts": dict(counts), "missing": missing, "rows": rows}
 
 
+def routing_candidates(matched_tasks):
+    """Compare only fully priced, verified runs within the same repository and role."""
+    groups = defaultdict(list)
+    for task, models in matched_tasks.items():
+        if len(models) > 1:
+            groups[(task[0], task[4])].append((task[1], models))
+    suggestions = []
+    for (repository, role), pairs in sorted(groups.items()):
+        tickets = len({ticket for ticket, _ in pairs})
+        if tickets < 3:
+            continue
+        models = set(pairs[0][1])
+        if any(
+            set(rows) != models
+            or any(
+                not row["eligible"] or row["priced"] != row["calls"] or row["cost"] <= 0
+                for row in rows.values()
+            )
+            for _, rows in pairs
+        ):
+            continue
+        # Equal weight per matched revision/base, including every retry within a run.
+        costs = sorted(
+            (round(mean(rows[key]["cost"] / len(rows[key]["runs"]) for _, rows in pairs), 6), *key)
+            for key in models
+        )
+        best, alternate = costs[:2]
+        if best[0] > 0 and best[0] < alternate[0]:
+            suggestions.append(
+                {
+                    "repository": repository,
+                    "role": role,
+                    "tickets": tickets,
+                    "candidate": "/".join(best[1:]),
+                    "alternative": "/".join(alternate[1:]),
+                    "candidate_usd": best[0],
+                    "alternative_usd": alternate[0],
+                }
+            )
+    return suggestions
+
+
 def summarize(
     runs, tickets, mode="live", window="30d", now=None, *, budget_usd=1.0, repairs=2, idle_minutes=15
 ):
@@ -434,8 +476,22 @@ def summarize(
                             "calls": 0,
                             "priced": 0,
                             "cost": 0.0,
+                            "eligible": True,
                             "title": r.get("title") or r["backlog_item_id"],
                         },
+                    )
+                    match["eligible"] &= bool(
+                        verified_pr(r)
+                        and not is_stopped
+                        and not r.get("reserved")
+                        and len(r["model_usage"]) == r.get("spent", 0) + r.get("discussion_spent", 0)
+                        and role
+                        in {"planner", "implementer", "test_author", "code_review", "security_review"}
+                        and all(
+                            (entry.get("provider"), entry.get("model")) == (provider, model_name)
+                            for entry in r["model_usage"]
+                            if entry.get("role") == role
+                        )
                     )
                     match["runs"].add(r["id"])
                     match["calls"] += 1
@@ -747,6 +803,7 @@ def summarize(
             if total_cost is not None and priced_total == expected_total and pr_count
             else None,
         },
+        "routing_candidates": routing_candidates(matched_tasks),
         "matched_tasks": [
             {
                 "repository": task[0],
@@ -880,6 +937,7 @@ def analytics(
         start = max(start, timestamp(report["activity"]["bins"][0]["start"]))
     return {
         **report,
+        "routing_candidates": [] if truncated else report["routing_candidates"],
         "diagnostic_timings": diagnostic_timings(
             [r["id"] for r in runs if r.get("mode") == "live"], start, end
         )

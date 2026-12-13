@@ -567,6 +567,17 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string, repository?:
           {scorecardRows.length > 0 && (
             <section className="panel" aria-label="Model performance scorecard">
               <h3>Model performance scorecard</h3>
+              {mode === 'live' && <Disclosure title="Model routing recommendations">
+                <p>Compare average role spend per run on at least three distinct tickets in the same repository. Each ticket revision and base commit counts equally. All compared runs must pass every verification gate and report complete pricing.</p>
+                {!data.truncated && data.routing_candidates?.length ? <>
+                  <div className="analytics-table"><table><thead><tr><th>Role / Repository</th><th>Tickets</th><th>Candidate for trial</th><th>Next lowest cost</th></tr></thead>
+                    <tbody>{data.routing_candidates.map((r:{repository:string;role:string;tickets:number;candidate:string;alternative:string;candidate_usd:number;alternative_usd:number}) =>
+                      <tr key={r.repository + ':' + r.role}><th>{r.role}<small>{r.repository}</small></th><td>{r.tickets}</td>
+                        <td>{r.candidate} · ${r.candidate_usd.toFixed(6)}</td><td>{r.alternative} · ${r.alternative_usd.toFixed(6)}</td></tr>)}</tbody>
+                  </table></div>
+                  <p>Run outcomes reflect the whole team of agents. Validate on fresh tickets before changing defaults. No models have been switched.</p>
+                </> : <p>Insufficient comparable evidence. Keep current role settings.</p>}
+              </Disclosure>}
               {data.matched_tasks && <Disclosure title="Compare models on the same ticket">
                 <p>Matched by repository, approved ticket revision, base commit, and agent role. Verification is the final run outcome.</p>
                 {data.matched_tasks.length ? <div className="analytics-table"><table><thead><tr><th>Ticket / role</th><th>Model</th><th>Verified runs</th><th>Calls</th><th>Role spend</th></tr></thead>

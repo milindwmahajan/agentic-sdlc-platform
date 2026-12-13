@@ -1,19 +1,12 @@
 """Scan tracked and eligible project files; never print matching secret values."""
 
-import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PATTERNS = [
-    re.compile(rb"(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})"),
-    re.compile(rb"sk-(?:proj-|ant-)?[A-Za-z0-9_-]{40,}"),
-    re.compile(rb"lsv2_(?:pt|sk)_[A-Za-z0-9_]{12,}"),
-    re.compile(rb"AKIA[0-9A-Z]{16}"),
-    re.compile(rb"AIza[0-9A-Za-z_-]{35}"),
-    re.compile(rb"xox[baprs]-[A-Za-z0-9-]{20,}"),
-    re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-]
+sys.path.insert(0, str(ROOT / "services/platform/src"))
+from sdlc_platform.credential_signatures import contains_credential
 
 
 def main():
@@ -46,7 +39,7 @@ def main():
             for part in Path(name).parts
         ):
             violations.append((name, "excluded path included in Git"))
-        if any(pattern.search(data) for pattern in PATTERNS) or any(value in data for value in secret_values):
+        if contains_credential(data) or any(value in data for value in secret_values):
             violations.append((name, "credential signature or configured secret found"))
     for name, reason in violations:
         print(f"FAIL {name}: {reason}")

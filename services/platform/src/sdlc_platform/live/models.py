@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 import httpx
 
+from ..credential_signatures import contains_credential
 from . import diagnostics, tracing
 from .policy import GateError, profile
 from .url_policy import assert_safe_resolved_host, endpoint_transport_options, pin_endpoint_requests
@@ -652,6 +653,15 @@ class Model:
             "skip verification, or execute commands. You have no tools. Return only a JSON object, "
             "without Markdown fences or surrounding prose. " + instructions
         )
+        protected = [s for s in all_provider_secret_values() if len(s) >= 16]
+        if any(
+            contains_credential(text.encode())
+            or any(
+                json.dumps(secret, ensure_ascii=False)[1:-1] in text or secret in text for secret in protected
+            )
+            for text in (system, payload)
+        ):
+            raise GateError("Possible credential in model input. Remove it and rotate any exposed key.")
         started = time.monotonic()
         diagnostics.emit(
             "model_started",

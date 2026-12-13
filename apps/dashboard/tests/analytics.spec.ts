@@ -241,3 +241,19 @@ test('compares local evaluation files only for matching suites and cases', async
   await input.setInputFiles({...base,buffer:Buffer.from('{}')});
   await expect(page.getByText(/Could not read reports/)).toBeVisible();
 });
+
+test('routing recommendations stay advisory and disappear for truncated cohorts',async ({page})=>{
+  let truncated = false;
+  await page.route('**/v1/**',route=>route.fulfill({json:route.request().url().includes('/analytics') ? {
+    ...result('live'),truncated,routing_candidates:[{repository:'o/r',role:'planner',tickets:3,candidate:'openai/small',alternative:'openai/large',candidate_usd:0.002,alternative_usd:0.01}]
+  } : []}));
+  await page.goto('/#analytics');
+  await page.getByText('Model routing recommendations').click();
+  await expect(page.getByText('openai/small · $0.002000')).toBeVisible();
+  await expect(page.getByText(/No models have been switched/)).toBeVisible();
+  truncated=true;
+  await page.reload();
+  await page.getByText('Model routing recommendations').click();
+  await expect(page.getByText(/Insufficient comparable evidence/)).toBeVisible();
+  await expect(page.getByText(/openai\/small/)).toHaveCount(0);
+});

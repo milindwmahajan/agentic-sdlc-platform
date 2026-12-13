@@ -606,3 +606,61 @@ def test_revision_delivery_origin_and_pilot_shape():
         "Unknown": 1,
         "No merge": 1,
     }
+
+
+def test_routing_uses_matched_complete_evidence_without_mixing_repositories():
+    runs = []
+    for ticket in ("a", "b", "c"):
+        for model in ("gpt-4.1", "gpt-4.1-mini"):
+            r = dict(
+                sample(),
+                id=ticket + model,
+                repository="o/r",
+                backlog_item_id=ticket,
+                approved_revision=1,
+                base="sha",
+                spent=1,
+                reserved=0,
+            )
+            r["evidence"].extend(
+                {"kind": kind, "status": "passed", "candidate": "sha"}
+                for kind in ("lint", "code_review", "security_review")
+            )
+            r["model_usage"] = [
+                {
+                    "role": "planner",
+                    "provider": "openai",
+                    "model": model,
+                    "usage": {"input_tokens": 1000, "output_tokens": 1000, "total_tokens": 2000},
+                }
+            ]
+            runs.append(r)
+
+    def suggestions():
+        return analytics.summarize(runs, [], now=NOW)["routing_candidates"]
+
+    assert suggestions() == [
+        {
+            "repository": "o/r",
+            "role": "planner",
+            "tickets": 3,
+            "candidate": "openai/gpt-4.1-mini",
+            "alternative": "openai/gpt-4.1",
+            "candidate_usd": 0.002,
+            "alternative_usd": 0.01,
+        }
+    ]
+    for field, value in (
+        ("repository", "other"),
+        ("spent", 2),
+        ("reserved", 1),
+        ("evidence", []),
+        ("base", "different"),
+        ("state", "cancelled"),
+    ):
+        old = runs[0][field]
+        runs[0][field] = value
+        assert not suggestions()
+        runs[0][field] = old
+    runs[0]["model_usage"][0]["usage"] = {}
+    assert not suggestions()

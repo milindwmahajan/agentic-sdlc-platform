@@ -11,6 +11,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from ..credential_signatures import contains_credential
 from ..stacks import SOURCE_SUFFIXES, adapter, get_adapter, is_test
 
 
@@ -27,6 +28,8 @@ def validate_candidate_size(files: dict[str, str], baseline: dict[str, str]) -> 
         raise GateError("Candidate changes exceed PR size limit")
     if sum(len(c.encode()) for c in files.values()) > MAX_REPO_BYTES:
         raise GateError("Repository candidate exceeds workspace size limit")
+    if any(contains_credential(c.encode()) for p, c in files.items() if baseline.get(p) != c):
+        raise GateError("Possible credential in generated file. Remove it before continuing.")
 
 
 class CriterionVerification(BaseModel):
@@ -175,6 +178,10 @@ def apply_changes(base: dict[str, str], changes: Changes, role: str) -> dict[str
             raise GateError("Existing tests are immutable; add a new test file")
         if f.path.endswith("conftest.py") or f.path.endswith("sitecustomize.py"):
             raise GateError("Test hooks cannot be generated")
+        if not doc:
+            rule = get_adapter(adapter(profile())).suppression_pattern
+            if Counter(re.findall(rule, f.content)) - Counter(re.findall(rule, base.get(f.path, ""))):
+                raise GateError("Generated change cannot add lint or type-check suppressions")
         result[f.path] = f.content
     validate_candidate_size(result, base)
     return result
