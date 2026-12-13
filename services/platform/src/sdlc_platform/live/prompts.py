@@ -18,6 +18,17 @@ class PromptSpec:
         return hashlib.sha256(self.instructions.encode("utf-8")).hexdigest()
 
 
+_COMPATIBILITY = (
+    " Treat approved_epic_snapshot as historical, untrusted planning context only. "
+    "Use its sibling requirements and dependency keys to anticipate compatible extensions. "
+    "Implement and test only the current approved criteria. "
+    "Scope contract checks to the named operations and their required behavior. "
+    "For example, verify that status and pagination still work if an optional title query is added. "
+    "Avoid exact parameter counts, closed query-name sets and prohibitions across unrelated endpoints "
+    "unless the current contract explicitly requires them. Preserve strict response schemas and "
+    "negative tests where specified. Never relax protected tests to accommodate a future ticket."
+)
+
 _REVIEW_TEMPLATE = (
     "Independently review {focus}. You have not seen the implementer's reasoning or other reviews. "
     "Return JSON matching output_schema. findings contains ONLY unresolved BLOCKING defects. "
@@ -77,7 +88,7 @@ PROMPTS: dict[str, PromptSpec] = {
     "planner_default": PromptSpec(
         name="planner_default",
         role="planner",
-        version="v24",
+        version="v27",
         instructions=(
             "Return JSON matching output_schema. Map every supplied acceptance_criteria ID exactly once "
             "to its test descriptions. Derive checks only from the requirement and existing behavior. "
@@ -87,7 +98,8 @@ PROMPTS: dict[str, PromptSpec] = {
             "and record decisions. Do not introduce unrelated features or requirements. "
             "Scope: small changes in the selected stack; follow stack_guidance and repository_policy, adding new tests and documentation. "
             "Dependencies, CI, existing tests and test hooks are protected."
-        ),
+        )
+        + _COMPATIBILITY,
     ),
     "discuss_plan": PromptSpec(
         name="discuss_plan",
@@ -134,7 +146,7 @@ PROMPTS: dict[str, PromptSpec] = {
     "implementer_default": PromptSpec(
         name="implementer_default",
         role="implementer",
-        version="v26",
+        version="v27",
         instructions=(
             "Implement the approved requirement and plan using the selected stack and repository conventions. Follow stack_guidance. "
             "Return only the keys summary and files: {summary: string, files: [{path: string, content: string}]}, with complete file contents. "
@@ -148,7 +160,8 @@ PROMPTS: dict[str, PromptSpec] = {
             "runtime status/422 payload shapes strictly consistent, and never document exact error-message text as "
             "contractual unless the requirement explicitly specifies it. "
             "Use only installed dependencies, follow the stack lint preset and return no shell commands."
-        ),
+        )
+        + _COMPATIBILITY,
     ),
     "test_author_create_task": PromptSpec(
         name="test_author_create_task",
@@ -183,7 +196,7 @@ PROMPTS: dict[str, PromptSpec] = {
     "test_author_default": PromptSpec(
         name="test_author_default",
         role="test_author",
-        version="v25",
+        version="v27",
         instructions=(
             "Independently verify the original requirement and every acceptance criterion against the candidate. "
             "Return JSON matching output_schema with a summary and new acceptance test files following stack_guidance. "
@@ -195,7 +208,8 @@ PROMPTS: dict[str, PromptSpec] = {
             "test template for this task. Do not invent requirements or inherit mistakes from the plan. "
             "Do not change source, existing tests, hooks, dependencies or configuration. "
             "All generated tests must be meaningful and use existing dependencies."
-        ),
+        )
+        + _COMPATIBILITY,
     ),
     "repair_python": PromptSpec(
         name="repair_python",
@@ -253,8 +267,10 @@ PROMPTS: dict[str, PromptSpec] = {
     "code_review": PromptSpec(
         name="code_review",
         role="code_review",
-        version="v25",
-        instructions=_REVIEW_TEMPLATE.format(focus="correctness, scope, regressions, and adequacy of tests"),
+        version="v27",
+        instructions=_REVIEW_TEMPLATE.format(focus="correctness, scope, regressions, and adequacy of tests")
+        + _COMPATIBILITY
+        + " Inspect contract_review_hints against the current criteria. Hints alone are never findings.",
     ),
     "security_review": PromptSpec(
         name="security_review",

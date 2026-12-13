@@ -196,6 +196,11 @@ def materialize(key, revision):
             i.update(
                 epic_id=key,
                 epic_revision=revision,
+                epic_scope={
+                    "revision": revision,
+                    "current_key": t.key,
+                    "siblings": proposal_obj.related_scope(t.key),
+                },
                 priority=t.priority,
                 sequence=t.sequence,
                 schedule_revision=0,

@@ -108,7 +108,13 @@ def gate_ticket(t, c=None):
             marker = f"<!-- sdlc-backlog:{item['id']}:{item['revision']} -->"
             if t.title != expected.title or t.body != expected.body + "\n\n" + marker:
                 raise Conflict("Published issue content changed; review and approve a new backlog revision")
-            t = t.model_copy(update={"backlog_item_id": item["id"], "approved_revision": item["revision"]})
+            t = t.model_copy(
+                update={
+                    "backlog_item_id": item["id"],
+                    "approved_revision": item["revision"],
+                    "epic_scope": expected.epic_scope,
+                }
+            )
     elif t.provider == "backlog":
         raise Conflict("Backlog ticket not found")
     return t

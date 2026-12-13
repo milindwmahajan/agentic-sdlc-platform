@@ -1,3 +1,4 @@
+import { EvaluationReports } from './EvaluationReports';
 import React, { useEffect, useState } from 'react';
 import { EngineeringAlerts, savedLimits, type Activity } from './EngineeringAlerts';
 import { Disclosure } from './Disclosure';
@@ -264,6 +265,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string, repository?:
             {error} Previously loaded values may be stale.
           </p>
         )}
+        <EvaluationReports />
         {!data && !error && <p>Loading analytics…</p>}
         {data && mode === 'live' && Array.isArray(data.funnel) && data.funnel.every((r: any) => r.count === 0) && (
           <div className="notice status-banner">

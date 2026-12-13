@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Newly materialized tickets include a short snapshot of sibling requirements and dependencies for compatibility review. New Python tests that close off query parameters or scan all routes receive advisory review hints. Existing test protections and approval gates still apply.
+- Analytics compares two local evaluation reports by suite and case IDs. The viewer distinguishes fixture runs, missing execution evidence and unknown costs.
+
+- Sandbox formatting budgets the returned JSON file map separately from verification logs. The 400,000-byte test output limit and protected-file checks remain in force.
+
+- Model requests measure the full serialized UTF-8 context and drop lower-ranked optional source files before dispatch. Required changes and their original versions stay intact.
+
 - ST-01 adds merge origin and automation history by approved ticket revision. Runs lists the latest 100 snapshots across modes. Use Analytics for broader history and keep incomplete identities separate.
 - ST-02 shows the limiting free space, status time and paid-work floor. The worker checks space again before model calls.
 - ST-03 adds a read-only release check. ST-04 adds a repeatable offline pilot suite. ST-05 records dated test counts in Actions run summaries.

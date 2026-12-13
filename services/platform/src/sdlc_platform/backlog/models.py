@@ -55,6 +55,8 @@ def as_ticket(item):
     updates = {"backlog_item_id": item["id"], "approved_revision": item["revision"]}
     if item.get("epic_risks"):
         updates["epic_risks"] = item["epic_risks"]
+    if item.get("epic_scope"):
+        updates["epic_scope"] = item["epic_scope"]
     return t.model_copy(update=updates)
 
 

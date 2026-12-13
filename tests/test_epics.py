@@ -253,6 +253,8 @@ def test_published_issue_cannot_bypass_dependencies_or_changed_revision():
         }
     )
     assert gate_ticket(t).backlog_item_id == second["id"]
+    t.epic_scope = {"current_key": "forged"}
+    assert gate_ticket(t).epic_scope == second["epic_scope"]
     backlog.change(second["id"], 1, "edit", {**second["draft"], "title": "Changed retrieval"})
     with pytest.raises(ValueError, match="revision changed"):
         gate_ticket(t)
