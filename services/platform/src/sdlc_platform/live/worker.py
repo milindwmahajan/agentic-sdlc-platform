@@ -75,8 +75,11 @@ def readiness():
             if os.environ.get("SDLC_HOST_DISK_PROBE")
             else {"status": "unknown"}
         )
+        blocked = "blocked" in (runtime_disk["status"], host_disk["status"])
+        warning = "warning" in (runtime_disk["status"], host_disk["status"])
         return {
-            "ready": True,
+            "ready": not blocked,
+            "disk_status": "blocked" if blocked else "warning" if warning else runtime_disk["status"],
             "sandbox": "ok",
             "stack_runtimes": stack_runtimes,
             "runtime_disk": runtime_disk,
@@ -87,7 +90,9 @@ def readiness():
             "model_config": config,
             "model_catalog": catalog,
             "provider_availability": provider_availability_map(),
-            "reason": "Configured. GitHub access and baseline are checked when a run starts.",
+            "reason": "Less than 2 GiB free disk space. Free space on the host or runner before starting paid work."
+            if blocked
+            else "Configured. GitHub access and baseline are checked when a run starts.",
         }
     except GateError as exc:
         return {"ready": False, "reason": str(exc)}

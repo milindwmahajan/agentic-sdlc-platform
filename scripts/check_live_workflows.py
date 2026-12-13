@@ -41,7 +41,10 @@ async def prepare(request: dict):
             "baseline": [],
             "image": "test-image",
             "model_config": {"roles": {}, "prompt_version": "fixture"},
-            "profile": {"id": "test-policy"},
+            "profile": {
+                "id": "test-policy",
+                "max_calls": 7 if request["requirement"] == "protected reviews" else 10,
+            },
             "plan": {
                 "steps": ["Implement feature"],
                 "risks": [],
@@ -74,7 +77,10 @@ async def implement(context: dict):
     if context["requirement"] == "changed requirement":
         raise ApplicationError("Ticket changed", non_retryable=True)
     await asyncio.sleep(0.5)
-    if context["requirement"] == "schema correction" and "implementation_correction" not in context:
+    if (
+        context["requirement"] in {"schema correction", "protected reviews"}
+        and "implementation_correction" not in context
+    ):
         return {
             "error": "Invalid implementation",
             "schema_feedback": "files (missing)",
@@ -90,7 +96,7 @@ async def implement(context: dict):
 async def preflight(request):
     requirement = request["context"]["requirement"]
     CALLS.append((requirement, "preflight"))
-    bad = requirement == "unrepairable" or (
+    bad = requirement in {"unrepairable", "protected reviews"} or (
         requirement in {"repairable", "test lint repair"} and not request["files"].get("fixed")
     )
     if (
@@ -315,6 +321,15 @@ async def main():
             assert CALLS.count(("schema correction", "implement")) == 2
             assert len(final["model_usage"]) == 6
             print("PASS one schema correction charged with full verification", flush=True)
+
+            limited, snapshot = await start(env.client, "protected reviews")
+            await act(limited, snapshot)
+            final = await limited.result()
+            assert final["state"] == "needs_attention" and final["stop_code"] == "verification_budget"
+            assert final["spent"] == 4 and final["reserved"] == 0
+            assert CALLS.count(("protected reviews", "repair")) == 1
+            assert ("protected reviews", "publish") not in CALLS
+            print("PASS seven-call cap protects mandatory verification after schema correction", flush=True)
 
             failed_impl, snapshot = await start(env.client, "invalid implementation")
             await act(failed_impl, snapshot)

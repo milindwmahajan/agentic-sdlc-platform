@@ -24,6 +24,7 @@ class LiveWorkflow:
     def __init__(self):
         self.s = None
         self.cancel_requested = False
+        self.reserve_verification = False
         self.pending_discussion = None
         self.manual_merge_requested = False
         self.lock = asyncio.Lock()
@@ -196,6 +197,8 @@ class LiveWorkflow:
         )
         self.s["reserved"] -= model_calls
         self.s["spent"] += model_calls
+        if self.reserve_verification and result.get("error") and result.get("stop_code"):
+            self.s["stop_code"] = result["stop_code"]
         if result.get("usage"):
             self.s["model_usage"].append(result["usage"])
         if self.cancel_requested:
@@ -285,7 +288,7 @@ class LiveWorkflow:
             context["discussion"] = list(self.s["discussion"])
             self.set_plan(context)
 
-    async def checked_candidate(self, context, files, protected_tests):
+    async def checked_candidate(self, context, files, protected_tests, *, pending_tests=False):
         stop_stalled = workflow.patched("stop-stalled-repair-v1")
         previous_failures, previous_files = [], {}
         while True:
@@ -323,6 +326,14 @@ class LiveWorkflow:
                     f"Verification still fails after {max_cycles} repair attempts; no PR published.",
                 )
                 raise StopRun
+            # Never buy a repair that leaves no room for the remaining mandatory calls.
+            if self.reserve_verification and not self.has_capacity(1 + int(pending_tests) + 2):
+                self.s["stop_code"] = "verification_budget"
+                await self.step(
+                    "needs_attention",
+                    "Repair skipped. The call limit cannot cover another repair and all required verification.",
+                )
+                raise StopRun
             test_failures = acceptance_repair_failures(failures, protected_tests)
             repair_activity = "live_test_repair" if test_failures else "live_repair"
             repair_agent = "independent test author" if test_failures else "development agent"
@@ -350,7 +361,16 @@ class LiveWorkflow:
                 "verifying", "Rechecking repaired code, unit tests, and unchanged regression tests."
             )
 
+    def has_capacity(self, calls: int) -> bool:
+        return self.s["spent"] + self.s["reserved"] + calls <= self.s["budget"]
+
     async def run_reviews(self, args: dict) -> tuple[dict | None, dict | None]:
+        if self.reserve_verification and not self.has_capacity(2):
+            self.s["stop_code"] = "verification_budget"
+            await self.step(
+                "needs_attention", "Both independent reviews are required. Insufficient calls remaining."
+            )
+            raise StopRun
         reviews = await asyncio.gather(
             *[
                 self.operation("live_review", {**args, "kind": kind}, model_calls=1)
@@ -374,6 +394,7 @@ class LiveWorkflow:
     async def run(self, request: dict) -> dict:
         review_repair_enabled = workflow.patched("code-review-repair-v1")
         extended_budget = workflow.patched("repair-budget-v2")
+        self.reserve_verification = workflow.patched("reserve-verification-v1")
         self.s = new_state(
             workflow.info().workflow_id,
             {
@@ -448,6 +469,13 @@ class LiveWorkflow:
                 self.s["budget"] = min(
                     self.s["budget"], context["profile"].get("max_calls", self.s["budget"])
                 )
+            if self.reserve_verification and not self.has_capacity(4):
+                self.s["stop_code"] = "verification_budget"
+                await self.step(
+                    "needs_attention",
+                    "Insufficient calls for implementation, independent tests and both reviews.",
+                )
+                raise StopRun
             if discussion_enabled:
                 await self.discuss_until_approved(context)
             else:
@@ -490,6 +518,7 @@ class LiveWorkflow:
                 and correction_enabled
                 and self.s["spent"] + self.s["reserved"] + 4 <= self.s["budget"]
             ):
+                self.s.pop("stop_code", None)
                 feedback = implemented["schema_feedback"]
                 await self.step("implementing", f"Correcting invalid implementation format once: {feedback}.")
                 implemented = await self.operation(
@@ -507,7 +536,9 @@ class LiveWorkflow:
                 "verifying",
                 "Checking syntax, lint, unit tests, and regression before the independent test-agent call.",
             )
-            implemented["files"] = await self.checked_candidate(context, implemented["files"], [])
+            implemented["files"] = await self.checked_candidate(
+                context, implemented["files"], [], pending_tests=True
+            )
             await self.step("testing", "Independent test agent is adding acceptance and boundary tests.")
             tested = await self.operation(
                 "live_test_author", {"context": context, "files": implemented["files"]}, model_calls=1

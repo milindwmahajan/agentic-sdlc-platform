@@ -1,3 +1,4 @@
+import {useDiskBlocked} from './repository';
 import React, { useState } from 'react';
 import { Disclosure } from './Disclosure';
 import { providerNames, type ModelCatalog, type ProviderSummary } from './ModelSettings';
@@ -27,6 +28,7 @@ async function catalogApi(path: string, method: 'POST' | 'DELETE', body?: unknow
 }
 
 export function ModelProviders({ catalog, disabled = false, onRefresh, onMessage }: Props) {
+  const diskBlocked = useDiskBlocked();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [discovered, setDiscovered] = useState<{ key: string; label: string; models: string[] } | null>(null);
@@ -425,7 +427,7 @@ export function ModelProviders({ catalog, disabled = false, onRefresh, onMessage
         </label>
         <button
           type="button"
-          disabled={disabled || busy || !smokeModelId || !smokeConsent}
+          disabled={diskBlocked || disabled || busy || !smokeModelId || !smokeConsent}
           onClick={() => void runSmoke()}
         >
           Test JSON compatibility

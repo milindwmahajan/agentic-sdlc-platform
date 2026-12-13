@@ -2193,6 +2193,12 @@ def test_live_workflow_code_review_repair_and_retry_of(monkeypatch):
     # Budget insufficient after test repairs during review-repair -> stops cleanly before seal/review
     s_budget = _run_review_case(repair_spend_test_cycles=3)
     assert s_budget["state"] == "needs_attention"
+    assert s_budget["stop_code"] == "verification_budget" and s_budget["spent"] == 8
+    # Existing Temporal histories must retain the previous stop point.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(FakeWF, "patched", staticmethod(lambda key: key != "reserve-verification-v1"))
+        old = _run_review_case(repair_spend_test_cycles=3)
+        assert old["spent"] == 9 and old["state"] == "needs_attention"
 
     # Retest failure after code-review repair stops cleanly
     s_retest = _run_review_case(retest_fail=True)

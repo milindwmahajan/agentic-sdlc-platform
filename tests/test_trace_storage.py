@@ -170,6 +170,14 @@ def test_api_runs_and_live_worker_readiness_include_trace(monkeypatch):
     monkeypatch.setattr("sdlc_platform.operations.disk", lambda *a: {"status": "ok"})
 
     ready = live_worker.readiness()
+    monkeypatch.setenv("SDLC_HOST_DISK_PROBE", "/host")
+    monkeypatch.setattr(
+        "sdlc_platform.operations.disk", lambda path="/": {"status": "blocked" if path == "/host" else "ok"}
+    )
+    blocked = live_worker.readiness()
+    assert not blocked["ready"] and blocked["disk_status"] == "blocked" and "2 GiB" in blocked["reason"]
+    monkeypatch.setattr("sdlc_platform.operations.disk", lambda path="/": {"status": "warning"})
+    assert live_worker.readiness()["disk_status"] == "warning"
     assert ready["ready"] is True
     assert ready["tracing"]["enabled"] is True
     assert ready["tracing"]["mode"] == "scrubbed"
@@ -292,6 +300,18 @@ def test_distinct_run_failure_categories(monkeypatch):
         ("Implementation rejected: Implementation must include new unit tests", "missing_unit_tests"),
         ("Implementation rejected: protected file", "implementation_policy"),
         ("Less than 2 GiB free disk space", "disk_space"),
+        (
+            "Execution budget cannot cover planning, implementation, tests and both reviews",
+            "verification_budget",
+        ),
+        ("Execution call limit reached after code-review repair; no PR published.", "verification_budget"),
+        ("Base changed; create a new run", "base_changed"),
+        ("Test-agent response schema rejected: missing", "test_author_schema"),
+        ("Test-agent file policy rejected: Existing tests are immutable", "test_author_policy"),
+        ("Repair output violates the schema or protected-file policy", "repair_rejected"),
     ]:
         run = {"state": "needs_attention", "events": [{"message": message}]}
         assert api._run_summary(run)["stop_reason"]["code"] == code
+    run["verification_failures"] = [{"kind": "unit_tests"}]
+    run["stop_code"] = "verification_budget"
+    assert api._run_summary(run)["stop_reason"]["code"] == "verification_budget"

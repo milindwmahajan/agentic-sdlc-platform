@@ -556,6 +556,10 @@ class Model:
     """Stateless role calls with shared limits, validation, and normalized usage."""
 
     def complete(self, role: str, instructions: str, context: dict) -> tuple[dict, dict]:
+        # A worker heartbeat can be stale by the time a queued call starts.
+        from ..operations import require_disk
+
+        require_disk()
         config = context.get("_model_config") or configuration()
         if "_model_config" in context and not _EVAL_BENCHMARK_MODE.get():
             from .catalog import validate_run_configuration

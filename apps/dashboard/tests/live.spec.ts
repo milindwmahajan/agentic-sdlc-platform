@@ -112,3 +112,35 @@ test("inconclusive review and unconfirmed call are not presented as a pass or ru
   await expect(page.getByText('Completed or reserved calls: 6.', {exact:false})).toBeVisible();
   await expect(page.getByRole('button',{name:'Approve this plan'})).toHaveCount(0);
 });
+
+test("blocked disk prevents live work and keeps simulation available", async ({page}) => {
+  await page.route("**/v1/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({json: path.endsWith("/live/status")
+      ? {ready:false, disk_status:"blocked", reason:"Less than 2 GiB free disk space."}
+      : path === "/v1/runs" ? [] : {status:"ok"}});
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button",{name:"Check disk space"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"+ Live pilot run",exact:true})).toBeDisabled();
+  await expect(page.getByRole("button",{name:"+ Free simulation",exact:true})).toBeEnabled();
+  await expect(page.getByText("Live runner ready")).toHaveCount(0);
+});
+
+test("a changed base takes precedence over earlier failed tests", async ({page}) => {
+  const run = {id:"live-stale",mode:"live",title:"Stale plan",requirement:"Keep current",criteria:["Fresh base"],
+    state:"needs_attention",revision:4,generation:1,budget:7,spent:2,reserved:0,cycle:1,evidence:[],
+    stop_reason:{code:"base_changed",label:"Base branch changed"},
+    verification_failures:[{kind:"unit_tests",summary:"FAILED tests/test_tasks.py::test_old"}],
+    events:[{sequence:1,state:"needs_attention",message:"Base changed; create a new run",timestamp:"2026-12-02T23:38:08Z"}]};
+  await page.route("**/v1/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({json:path.endsWith("/live/status") ? {ready:true,execution_limit:7}
+      : path === "/v1/runs" ? [run] : path.endsWith("/health") ? {status:"ok"} : run});
+  });
+  await page.goto("/");
+  await expect(page.locator(".journey-paused")).toHaveText("Base changed; create a new run");
+  await expect(page.getByText(/Start a new run from the latest base/)).toBeVisible();
+  await page.getByRole("button",{name:"+ Live pilot run",exact:true}).click();
+  await expect(page.getByText(/up to 7 execution calls/)).toBeVisible();
+});

@@ -1,4 +1,4 @@
-import {selectedRepository} from './repository';
+import {useDiskBlocked, selectedRepository} from './repository';
 import {Select} from "./Select";
 import React, {useEffect,useState} from 'react';
 
@@ -8,6 +8,7 @@ async function request(path:string,body?:unknown){
  const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'Check submitted settings');return data;
 }
 export function TicketIntake({onStarted,onOpenRun}:{onStarted:(id:string)=>void;onOpenRun?:(id:string)=>void}){
+ const diskBlocked=useDiskBlocked();
  const [config,setConfig]=useState<any>(null),[mode,setMode]=useState('manual_only'),[label,setLabel]=useState('ready-for-ai'),[interval,setIntervalValue]=useState(60);
  const [issues,setIssues]=useState<Ticket[]|null>(null),[issueQuery,setIssueQuery]=useState(''),[selected,setSelected]=useState<Ticket|null>(null),[message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[ack,setAck]=useState(false),[intakes,setIntakes]=useState<any[]>([]),[startedRunId,setStartedRunId]=useState<string|null>(null);
  const [deliveries,setDeliveries]=useState<{provider:string;key:string|null;event:string;received_at:string;outcome:string;detail:string}[]>([]);
@@ -36,7 +37,7 @@ export function TicketIntake({onStarted,onOpenRun}:{onStarted:(id:string)=>void;
   {issues.length>0&&<input type="search" aria-label="Filter open GitHub issues" placeholder="Filter issues by title or label…" value={issueQuery} onChange={e=>setIssueQuery(e.target.value)}/>}
   {issues.length===0?<p>No open GitHub issues. Create an issue using the template below, then refresh.</p>:visibleIssues&&visibleIssues.length===0?<p className="helper">No open issues match “{issueQuery}”.</p>:(visibleIssues||[]).map(t=><article key={t.external_id} data-tone={t.readiness.ready?'mint':'warm'} className="ticket-card"><strong>{t.key} · {t.title}</strong><p>{t.labels.join(', ')||'No labels'} · <b>{t.readiness.status}</b></p>{t.existing_run&&<div className="actions"><p>Existing run: {t.existing_run.status.replaceAll('_',' ')}</p>{onOpenRun&&<button type="button" onClick={()=>onOpenRun(t.existing_run!.id)}>Open run →</button>}</div>}<button disabled={busy} onClick={()=>setSelected(t)}>Select {t.key}</button></article>)}
  </div>}
- {selected&&<div data-tone={selected.readiness.ready?'mint':'warm'} className="ticket-card" aria-label="Selected ticket"><h3>{selected.key} · {selected.title}</h3><p>{selected.readiness.status}</p><ul>{selected.readiness.reasons.map(r=><li key={r}>{r}</li>)}</ul><pre>{selected.body}</pre><button className="primary" disabled={busy||!selected.readiness.ready||!!selected.existing_run} onClick={start}>Start planning for selected ticket</button><p>Ticket content is rechecked before starting. Repeated requests reuse the same ticket-version run.</p></div>}
+ {selected&&<div data-tone={selected.readiness.ready?'mint':'warm'} className="ticket-card" aria-label="Selected ticket"><h3>{selected.key} · {selected.title}</h3><p>{selected.readiness.status}</p><ul>{selected.readiness.reasons.map(r=><li key={r}>{r}</li>)}</ul><pre>{selected.body}</pre><button className="primary" disabled={diskBlocked||busy||!selected.readiness.ready||!!selected.existing_run} onClick={start}>Start planning for selected ticket</button><p>Ticket content is rechecked before starting. Repeated requests reuse the same ticket-version run.</p></div>}
  {intakes.length>0&&<section aria-label="Recent ticket intake"><h3>Recent ticket intake</h3><div className="analytics-table"><table><thead><tr><th>Ticket</th><th>Title</th><th>Status</th><th>Detail</th><th>Run</th></tr></thead><tbody>{intakes.map(r=><tr key={r.id}><th>{r.ticket.key}</th><td>{r.ticket.title}</td><td>{r.status.replaceAll('_',' ')}</td><td>{r.reason||'—'}</td><td>{r.run_id&&onOpenRun?<button type="button" onClick={()=>onOpenRun(r.run_id)}>Open run →</button>:'—'}</td></tr>)}</tbody></table></div></section>}
  </div>
  {config&&<section className="intake-config-card" aria-label="Automatic intake configuration">

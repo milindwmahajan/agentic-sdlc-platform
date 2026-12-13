@@ -47,6 +47,9 @@ def live_probe_model_json(request: dict) -> dict:
         return {"ok": False, "error": "Select a valid provider and model ID"}
     try:
         key = credential(provider, slot=endpoint_id, auth_required=auth_required)
+        from ..operations import require_disk
+
+        require_disk()
         result = adapter.generate(
             ModelRequest(
                 model=model,

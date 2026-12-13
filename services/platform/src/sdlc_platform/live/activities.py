@@ -262,6 +262,8 @@ def model_context(context: dict, files: dict | None = None):
 
 @guarded
 def live_prepare(request: dict) -> dict:
+    if (request.get("_repository_profile") or profile()).get("max_calls", 10) < 5:
+        raise GateError("Execution budget cannot cover planning, implementation, tests and both reviews")
     if request.get("_merge_policy", {}).get("mode") == "automatic":
         from ..storage import get_merge_policy
         from .merge import capability
@@ -447,11 +449,18 @@ def live_implement(context: dict) -> dict:
         return {
             "error": f"Implementation output violates the schema: {detail}.",
             "schema_feedback": detail,
+            "stop_code": "implementation_schema",
             "usage": usage,
         }
     except GateError as exc:
         diagnostics.failure(exc)
-        return {"error": f"Implementation rejected: {exc}", "usage": usage}
+        return {
+            "error": f"Implementation rejected: {exc}",
+            "usage": usage,
+            "stop_code": "missing_unit_tests"
+            if str(exc) == "Implementation must include new unit tests"
+            else "implementation_policy",
+        }
     return {"files": files, "usage": usage}
 
 
@@ -490,14 +499,22 @@ def live_test_author(request: dict) -> dict:
         diagnostics.failure(exc)
         # Never include model text, source, or exception inputs in diagnostic messages.
         codes = sorted({e["type"] for e in exc.errors(include_input=False, include_url=False)})
-        return {"usage": usage, "error": "Test-agent response schema rejected: " + ", ".join(codes)}
+        return {
+            "usage": usage,
+            "stop_code": "test_author_schema",
+            "error": "Test-agent response schema rejected: " + ", ".join(codes),
+        }
     try:
         if legacy:
             validate_title_examples(changes, request["context"]["criteria"])
         files = apply_changes(candidate, changes, "tester")
     except GateError as exc:
         diagnostics.failure(exc)
-        return {"usage": usage, "error": "Test-agent file policy rejected: " + str(exc)}
+        return {
+            "usage": usage,
+            "stop_code": "test_author_policy",
+            "error": "Test-agent file policy rejected: " + str(exc),
+        }
     return {"files": files, "usage": usage}
 
 
@@ -653,6 +670,7 @@ def live_repair(request: dict) -> dict:
     except (ValidationError, GateError) as exc:
         diagnostics.failure(exc)
         return {
+            "stop_code": "repair_rejected",
             "error": f"Repair rejected: {exc}"
             if isinstance(exc, GateError)
             else "Repair output violates the schema or protected-file policy",
@@ -696,6 +714,7 @@ def live_test_repair(request: dict) -> dict:
     except (ValidationError, GateError) as exc:
         diagnostics.failure(exc)
         return {
+            "stop_code": "repair_rejected",
             "error": f"Acceptance repair rejected: {exc}"
             if isinstance(exc, GateError)
             else "Acceptance repair exceeded the permitted lint-only edits; human review required",
