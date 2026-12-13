@@ -11,6 +11,7 @@ with workflow.unsafe.imports_passed_through():
     from ..domain import digest, event, new_state, public_state
     from ..stacks import adapter, is_test
     from .policy import acceptance_repair_failures, verify_evidence
+    from .repair_context import REPAIR_TEST_CHECKS, stalled_repair
     from .task_contracts import approval_digest
 
 
@@ -285,23 +286,36 @@ class LiveWorkflow:
             self.set_plan(context)
 
     async def checked_candidate(self, context, files, protected_tests):
+        stop_stalled = workflow.patched("stop-stalled-repair-v1")
+        previous_failures, previous_files = [], {}
         while True:
             checked = await self.operation("live_preflight", {"context": context, "files": files})
             files = checked["files"]
             failures = checked["issues"]
             if not failures:
-                verified = await self.operation(
-                    "live_tests",
-                    {
-                        "context": context,
-                        "files": files,
-                        "candidate": "unsealed-preflight",
-                    },
-                )
-                failures = [e for e in verified["evidence"] if e["status"] != "passed"]
+                args = {"context": context, "files": files, "candidate": "unsealed-preflight"}
+                focus = previous_failures[0].get("kind") if len(previous_failures) == 1 else None
+                if stop_stalled and focus in REPAIR_TEST_CHECKS:
+                    result = await self.operation("live_tests", {**args, "repair_focus": focus})
+                    if result.get("focused") and not stalled_repair(
+                        previous_failures,
+                        [e for e in result["evidence"] if e["status"] != "passed"],
+                        previous_files,
+                        files,
+                    ):
+                        result = await self.operation("live_tests", args)
+                else:
+                    result = await self.operation("live_tests", args)
+                failures = [e for e in result["evidence"] if e["status"] != "passed"]
             self.s["verification_failures"] = failures
             if not failures:
                 return files
+            if stop_stalled and stalled_repair(previous_failures, failures, previous_files, files):
+                await self.step(
+                    "needs_attention",
+                    "Repair stopped early: the same checks failed on unchanged inputs. Review the recorded failures before retrying.",
+                )
+                raise StopRun
             max_cycles = 3 if workflow.patched("repair-budget-v2") else 2
             if self.s["cycle"] >= max_cycles:
                 await self.step(
@@ -330,6 +344,7 @@ class LiveWorkflow:
             if repaired.get("error"):
                 await self.step("needs_attention", repaired["error"])
                 raise StopRun
+            previous_failures, previous_files = failures, files
             files = repaired["files"]
             await self.step(
                 "verifying", "Rechecking repaired code, unit tests, and unchanged regression tests."

@@ -13,6 +13,7 @@ from uuid import uuid4
 from ..stacks import PYTHON, adapter, commands, get_adapter, is_test
 from . import diagnostics, tracing
 from .policy import GateError, profile, safe_path
+from .repair_context import REPAIR_TEST_CHECKS
 
 
 def docker(*args, timeout=30, check=True):
@@ -36,6 +37,16 @@ def image_id() -> str:
         )
     docker("image", "inspect", image)
     return image
+
+
+def supports_repair_focus(image: str) -> bool:
+    return (
+        adapter(profile()) == PYTHON
+        and docker(
+            "image", "inspect", "--format", '{{index .Config.Labels "sdlc.repair-focus"}}', image
+        ).stdout.strip()
+        == "1"
+    )
 
 
 def execute(name: str) -> tuple[int, bytes]:
@@ -104,6 +115,7 @@ def verify(
     *,
     normalize: bool = False,
     base_tarball: bytes | None = None,
+    focus: str | None = None,
 ):
     from ..operations import require_disk
     from .staging import stage_workspace, unscoped_path
@@ -111,6 +123,9 @@ def verify(
     require_disk()
     image = image_id()
     spec = get_adapter(adapter(profile()))
+    if focus is not None and (normalize or focus not in REPAIR_TEST_CHECKS or spec.id != PYTHON):
+        raise GateError("Unsupported focused sandbox check")
+    phase = "format" if normalize else focus or "verify"
     limits = spec.resource_profile
     workspace_root = profile().get("workspace_root", "")
     name = "sdlc-test-" + str(uuid4())
@@ -185,14 +200,12 @@ def verify(
                 "--tmpfs",
                 f"/tmp:rw,nosuid,nodev,size={limits.tmpfs_size},mode=1777",
                 staged_image,
-                *(["format"] if normalize else []),
+                *([phase] if normalize or focus else []),
             )
             started = time.monotonic()
-            diagnostics.emit(
-                "sandbox_started", stage="format" if normalize else "verify", file_count=len(files)
-            )
+            diagnostics.emit("sandbox_started", stage=phase, file_count=len(files))
             with tracing.sandbox_span(
-                "format" if normalize else "verify",
+                phase,
                 len(files),
                 stack_adapter=spec.id,
             ) as span:
@@ -207,7 +220,7 @@ def verify(
                 )
             diagnostics.emit(
                 "sandbox_completed",
-                stage="format" if normalize else "verify",
+                stage=phase,
                 exit_code=code,
                 output_bytes=len(output),
                 duration_ms=duration,
@@ -257,7 +270,8 @@ def verify(
                     raise CodeCheckError(safe_issues, normalized)
                 return normalized
             kinds = {e.get("kind") for e in evidence}
-            if len(evidence) != 3 or kinds != {"unit_tests", "regression_tests", "lint"}:
+            expected = {focus} if focus else {"unit_tests", "regression_tests", "lint"}
+            if len(evidence) != len(expected) or kinds != expected:
                 raise GateError("Sandbox evidence incomplete")
             if code == 1 and all(e.get("status") == "passed" for e in evidence):
                 raise GateError("Sandbox exit status contradicts passing evidence")

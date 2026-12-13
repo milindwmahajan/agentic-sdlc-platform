@@ -1,6 +1,51 @@
 """Static, read-only observations for repair; never execute candidate code."""
 
 import ast
+import re
+from collections import Counter
+
+REPAIR_TEST_CHECKS = frozenset({"unit_tests", "regression_tests"})
+
+
+def reported_test_failures(summary):
+    """Read pytest's short test summary as data. Never use it as a shell argument."""
+    return list(
+        dict.fromkeys(
+            (outcome, target.split(" - ", 1)[0].strip())
+            for outcome, target in re.findall(r"(?m)^(FAILED|ERROR)[ \t]+([^\r\n]+)", summary)
+            if ".py" in target.split(" - ", 1)[0]
+        )
+    )
+
+
+def stalled_repair(before, after, original, current):
+    """Prove a repeated failure on unchanged inputs before cutting a repair short."""
+    if not before or len(before) != len(after):
+        return False
+    if all(f.get("code") and f.get("path") in original for f in (*before, *after)):
+
+        def lint_key(finding):
+            return finding["path"], finding["code"], finding.get("line"), finding.get("column")
+
+        return Counter(map(lint_key, before)) == Counter(map(lint_key, after)) and all(
+            original[f["path"]] == current.get(f["path"]) for f in before
+        )
+    if original != current:
+        return False
+
+    def test_keys(failures):
+        keys = set()
+        for failure in failures:
+            kind = failure.get("kind")
+            tests = reported_test_failures(failure.get("summary", ""))
+            if kind not in REPAIR_TEST_CHECKS or not tests:
+                return None
+            counts = tuple(failure.get(key) for key in ("tests", "failures", "errors", "skipped"))
+            keys.update((kind, counts, outcome, node) for outcome, node in tests)
+        return keys
+
+    before_keys = test_keys(before)
+    return bool(before_keys and before_keys == test_keys(after))
 
 
 def candidate_hazards(files):

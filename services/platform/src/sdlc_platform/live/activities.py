@@ -32,8 +32,8 @@ from .policy import (
     verify_evidence,
 )
 from .providers import GitHub
-from .repair_context import candidate_hazards
-from .sandbox import CodeCheckError, image_id, verify
+from .repair_context import REPAIR_TEST_CHECKS, candidate_hazards, reported_test_failures
+from .sandbox import CodeCheckError, image_id, supports_repair_focus, verify
 from .task_contracts import CREATE_TASK, contract_for, select_contract
 
 _REVIEW_STATUS_ALIASES = {
@@ -561,13 +561,16 @@ def repair_feedback(failures, files):
         result.append(item)
     expanded = []
     for item in result:
-        nodes = list(dict.fromkeys(re.findall(r"(?m)^FAILED\s+(tests/\S+)", item.get("summary", ""))))
+        nodes = (
+            reported_test_failures(item.get("summary", "")) if item.get("kind") in REPAIR_TEST_CHECKS else []
+        )
         if nodes:
-            for node in nodes[:30]:
+            for outcome, node in nodes[:30]:
                 expanded.append(
                     {
                         **item,
                         "test_nodeid": node,
+                        "test_outcome": outcome,
                         "summary": "See verification_reports for this failed test's traceback.",
                     }
                 )
@@ -703,18 +706,24 @@ def live_seal(request: dict) -> dict:
 
 @guarded
 def live_tests(request: dict) -> dict:
-    if request["context"]["image"] != image_id():
+    image = image_id()
+    if request["context"]["image"] != image:
         raise GateError("Sandbox image differs from the approved plan")
-    evidence = verify(request["files"], request["context"]["files"], request["candidate"])
+    focus = request.get("repair_focus")
+    focused = focus in REPAIR_TEST_CHECKS and supports_repair_focus(image)
+    args = (request["files"], request["context"]["files"], request["candidate"])
+    evidence = verify(*args, focus=focus) if focused else verify(*args)
     enforce_baseline_evidence(evidence, request["context"].get("baseline", []))
-    if not new_tests_collected(request["files"], request["context"]["files"], evidence):
+    if (not focused or focus == "unit_tests") and not new_tests_collected(
+        request["files"], request["context"]["files"], evidence
+    ):
         for item in evidence:
             if item["kind"] == "unit_tests":
                 item["status"] = "failed"
                 item["collection_error"] = "One or more generated test files collected no tests."
                 # Keep the import/collection traceback: it is the cause, not an empty suite.
                 item["summary"] = (item.get("summary", "") + "\n" + item["collection_error"]).strip()
-    return {"evidence": evidence}
+    return {"evidence": evidence, "focused": True} if focused else {"evidence": evidence}
 
 
 @guarded

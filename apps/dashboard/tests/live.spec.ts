@@ -67,6 +67,7 @@ test("stopped live run shows the failing test and repair count", async ({ page }
   });
   await page.goto("/");
   await expect(page.getByText("Stopped: test_concurrent_capacity_limit failed after 2 repair attempts.", {exact:true})).toBeVisible();
+  await expect(page.getByText("Repeated failures on unchanged inputs can stop repair early.", {exact:false})).toBeVisible();
   await expect(page.getByText("See the timeline for the last recorded step.", {exact:false})).toHaveCount(0);
 });
 

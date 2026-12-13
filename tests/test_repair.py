@@ -124,3 +124,162 @@ def test_concurrent_failure_feedback_checks_lifecycle_and_strict_assertions():
     assert "exactly one HTTP 201" in guidance and "19 HTTP 503" in guidance
     assert "all futures" in guidance
     assert "tautological" in guidance
+
+
+@pytest.mark.parametrize(
+    ("focus", "supported", "expected"),
+    [
+        ("unit_tests", True, "unit_tests"),
+        ("regression_tests", True, "regression_tests"),
+        ("unit_tests", False, None),
+        ("lint", True, None),
+    ],
+)
+def test_repair_test_activity_uses_only_supported_focused_checks(
+    repair_setup, monkeypatch, focus, supported, expected
+):
+    request, _ = repair_setup
+    calls = []
+    collected = []
+
+    def verify(*args, **kwargs):
+        calls.append(kwargs)
+        return [{"kind": expected or "unit_tests", "status": "passed", "tests": 1}]
+
+    monkeypatch.setattr(activities, "supports_repair_focus", lambda image: supported)
+    monkeypatch.setattr(activities, "verify", verify)
+    monkeypatch.setattr(activities, "new_tests_collected", lambda *_: collected.append(True) or True)
+    result = activities.live_tests.__wrapped__(
+        {**request, "candidate": "unsealed-preflight", "repair_focus": focus}
+    )
+    assert calls == ([{"focus": expected}] if expected else [{}])
+    assert result.get("focused", False) == bool(expected)
+    assert bool(collected) == (expected != "regression_tests")
+
+
+def test_broker_focus_is_opt_in_and_preserves_evidence_scope(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from sdlc_platform import operations
+    from sdlc_platform.live import sandbox
+
+    image = "sha256:" + "a" * 64
+    calls = []
+
+    def docker(*args, **kwargs):
+        calls.append(args)
+        return SimpleNamespace(stdout="1\n" if "--format" in args else image, returncode=0)
+
+    monkeypatch.setattr(sandbox, "profile", lambda: {"baseline_tests": 1})
+    monkeypatch.setattr(sandbox, "image_id", lambda: image)
+    monkeypatch.setattr(sandbox, "docker", docker)
+    monkeypatch.setattr(operations, "require_disk", lambda: None)
+    assert sandbox.supports_repair_focus(image)
+    good = {"kind": "unit_tests", "status": "passed", "tests": 1}
+    monkeypatch.setattr(sandbox, "execute", lambda _: (0, json.dumps([good]).encode()))
+    assert sandbox.verify({"a.py": ""}, {}, "check", focus="unit_tests") == [
+        {**good, "candidate": "check", "image": image}
+    ]
+    assert any(args[0] == "create" and args[-1] == "unit_tests" for args in calls)
+    with pytest.raises(activities.GateError, match="evidence incomplete"):
+        sandbox.verify({"a.py": ""}, {}, "check", focus="regression_tests")
+    with pytest.raises(activities.GateError, match="Unsupported focused"):
+        sandbox.verify({}, {}, "check", focus="lint")
+
+
+@pytest.mark.parametrize(
+    ("patch", "focused", "expected_repairs", "calls"),
+    [
+        (True, True, 1, ["full", "unit_tests"]),
+        (True, False, 1, ["full", "unit_tests"]),
+        (False, False, 3, ["full", "full", "full", "full"]),
+    ],
+)
+def test_verification_replay_stops_before_spending_again_only_when_patch_is_active(
+    monkeypatch, patch, focused, expected_repairs, calls
+):
+    import asyncio
+
+    from sdlc_platform.live import workflow
+
+    live = workflow.LiveWorkflow()
+    live.s = {"cycle": 0}
+    tests_run = []
+    stages = []
+
+    async def operation(name, value, **_):
+        if name == "live_preflight":
+            return {"files": value["files"], "issues": []}
+        if name == "live_repair":
+            return {"files": value["files"]}
+        tests_run.append(value.get("repair_focus", "full"))
+        return {
+            "focused": focused and bool(value.get("repair_focus")),
+            "evidence": [
+                {
+                    "kind": "unit_tests",
+                    "status": "failed",
+                    "summary": "FAILED tests/test_api.py::test_get - incorrect status",
+                }
+            ],
+        }
+
+    async def step(state, message):
+        stages.append((state, message))
+
+    monkeypatch.setattr(workflow.workflow, "patched", lambda key: patch or key == "repair-budget-v2")
+    monkeypatch.setattr(live, "operation", operation)
+    monkeypatch.setattr(live, "step", step)
+    with pytest.raises(workflow.StopRun):
+        asyncio.run(live.checked_candidate({}, {"src/app.py": "unchanged"}, []))
+    assert live.s["cycle"] == expected_repairs
+    assert tests_run == calls
+    assert stages[-1][0] == "needs_attention"
+    assert ("unchanged inputs" in stages[-1][1]) == patch
+
+
+@pytest.mark.parametrize("regression", [False, True])
+def test_successful_focus_runs_full_suite_before_advancing(monkeypatch, regression):
+    import asyncio
+
+    from sdlc_platform.live import workflow
+
+    live = workflow.LiveWorkflow()
+    live.s = {"cycle": 2 if regression else 0}
+    tests_run = []
+
+    async def operation(name, value, **_):
+        if name == "live_preflight":
+            return {"files": value["files"], "issues": []}
+        if name == "live_repair":
+            return {"files": {"src/app.py": "fixed"}}
+        focus = value.get("repair_focus")
+        tests_run.append(focus)
+        if regression and len(tests_run) == 3:
+            return {"evidence": [{"kind": "regression_tests", "status": "failed"}]}
+        return {
+            "focused": bool(focus),
+            "evidence": [
+                {
+                    "kind": "unit_tests",
+                    "status": "passed" if len(tests_run) > 1 else "failed",
+                    "summary": "FAILED tests/test_api.py::test_get - incorrect status",
+                }
+            ],
+        }
+
+    async def step(*_):
+        pass
+
+    monkeypatch.setattr(workflow.workflow, "patched", lambda _: True)
+    monkeypatch.setattr(live, "operation", operation)
+    monkeypatch.setattr(live, "step", step)
+    result = live.checked_candidate({}, {"src/app.py": "initial"}, [])
+    if regression:
+        with pytest.raises(workflow.StopRun):
+            asyncio.run(result)
+        assert live.s["verification_failures"] == [{"kind": "regression_tests", "status": "failed"}]
+    else:
+        assert asyncio.run(result) == {"src/app.py": "fixed"}
+    assert tests_run == [None, "unit_tests", None]

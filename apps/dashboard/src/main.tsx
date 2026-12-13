@@ -973,7 +973,7 @@ function App() {
                     )}
                   </div>
                 )}
-                {isLive && !!run.verification_failures?.length && <div className="panel"><h2>Verification failures</h2><p>Pre-publication checks. Repairs are limited to two attempts.</p><ul>{run.verification_failures.map((failure, i) => <li key={i}>{failure.code ? `${failure.path}:${failure.line} · ${failure.code}` : failure.kind}<pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{failure.summary}</pre></li>)}</ul></div>}
+                {isLive && !!run.verification_failures?.length && <div className="panel"><h2>Verification failures</h2><p>Pre-publication checks. Repeated failures on unchanged inputs can stop repair early.</p><ul>{run.verification_failures.map((failure, i) => <li key={i}>{failure.code ? `${failure.path}:${failure.line} · ${failure.code}` : failure.kind}<pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{failure.summary}</pre></li>)}</ul></div>}
                 {isLive && !!run.model_usage?.length && <div className="panel"><h2>Model usage</h2><p>Reported tokens per completed call. Failed calls may incur usage not reported here.</p><ul>{run.model_usage.map((u, i) => <li key={i}>{label(u.role)} · {u.provider || "model provider"} / {u.model} · {u.usage.total_tokens ?? "unknown"} tokens</li>)}</ul></div>}
                 <div className="panel">
                   <div className="section-title">

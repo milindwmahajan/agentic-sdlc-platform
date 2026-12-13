@@ -170,6 +170,16 @@ After the merge, the deployed worker automatically accepted the new main without
 profile edit. Lint and all 58 current-main tests passed, including a separate execution
 of all 58 as the regression suite. Both task creation and version endpoints were present.
 
+## Verification and stalled repairs
+
+After a repair, the worker reruns lint preflight. A newly built, approved Python sandbox can
+recheck a single failed test suite first. Older sandbox images and other supported stacks use the
+full check. The worker stops paid repair when the same lint findings recur on unchanged affected
+files or the same named test failures recur with the whole candidate unchanged. Open the run's
+verification failures to inspect the blocker. A focused pass still requires full verification
+before advancing, and publication still requires full checks and independent reviews on the
+sealed candidate.
+
 ## After PR publication: reconciliation and recovery
 
 The product continues observing GitHub after a workflow finishes. Refresh PR Status costs no model
