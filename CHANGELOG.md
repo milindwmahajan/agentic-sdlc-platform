@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Sandbox formatting budgets the returned JSON file map separately from verification logs. The 400,000-byte test output limit and protected-file checks remain in force.
+
 - Model requests measure the full serialized UTF-8 context and drop lower-ranked optional source files before dispatch. Required changes and their original versions stay intact.
 
 - ST-01 adds merge origin and automation history by approved ticket revision. Runs lists the latest 100 snapshots across modes. Use Analytics for broader history and keep incomplete identities separate.

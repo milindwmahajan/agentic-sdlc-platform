@@ -1015,18 +1015,25 @@ def test_live_providers_and_sandbox_all_branches(monkeypatch: pytest.MonkeyPatch
         }
     ):
         monkeypatch.setattr(
-            sandbox, "execute", lambda n: (0, json.dumps({"files": {"a.py": "x\n"}}).encode())
+            sandbox,
+            "execute",
+            lambda n, *, formatter_input: (0, json.dumps({"files": {"a.py": "x\n"}}).encode()),
         )
         assert sandbox.verify({"a.py": "x"}, {"a.py": "x"}, "c" * 40, normalize=True) == {"a.py": "x\n"}
 
-        monkeypatch.setattr(sandbox, "execute", lambda n: (0, json.dumps({"files": "bad"}).encode()))
+        monkeypatch.setattr(
+            sandbox, "execute", lambda n, *, formatter_input: (0, json.dumps({"files": "bad"}).encode())
+        )
         with pytest.raises(GateError, match="invalid files"):
             sandbox.verify({"a.py": "x"}, {"a.py": "x"}, "c" * 40, normalize=True)
 
         monkeypatch.setattr(
             sandbox,
             "execute",
-            lambda n: (0, json.dumps({"files": {"a.py": "changed", "README.md": "touched"}}).encode()),
+            lambda n, *, formatter_input: (
+                0,
+                json.dumps({"files": {"a.py": "changed", "README.md": "touched"}}).encode(),
+            ),
         )
         with pytest.raises(GateError, match="protected files"):
             sandbox.verify(
@@ -1037,7 +1044,9 @@ def test_live_providers_and_sandbox_all_branches(monkeypatch: pytest.MonkeyPatch
             )
 
         monkeypatch.setattr(
-            sandbox, "execute", lambda n: (1, json.dumps({"files": {"a.py": "x"}, "issues": []}).encode())
+            sandbox,
+            "execute",
+            lambda n, *, formatter_input: (1, json.dumps({"files": {"a.py": "x"}, "issues": []}).encode()),
         )
         with pytest.raises(GateError, match="without actionable diagnostics"):
             sandbox.verify({"a.py": "x"}, {"a.py": "x"}, "c" * 40, normalize=True)
@@ -1045,7 +1054,10 @@ def test_live_providers_and_sandbox_all_branches(monkeypatch: pytest.MonkeyPatch
         monkeypatch.setattr(
             sandbox,
             "execute",
-            lambda n: (1, json.dumps({"files": {"a.py": "x"}, "issues": [{"path": "missing.py"}]}).encode()),
+            lambda n, *, formatter_input: (
+                1,
+                json.dumps({"files": {"a.py": "x"}, "issues": [{"path": "missing.py"}]}).encode(),
+            ),
         )
         with pytest.raises(GateError, match="invalid issue metadata"):
             sandbox.verify({"a.py": "x"}, {"a.py": "x"}, "c" * 40, normalize=True)
@@ -1053,7 +1065,7 @@ def test_live_providers_and_sandbox_all_branches(monkeypatch: pytest.MonkeyPatch
         monkeypatch.setattr(
             sandbox,
             "execute",
-            lambda n: (
+            lambda n, *, formatter_input: (
                 1,
                 json.dumps(
                     {

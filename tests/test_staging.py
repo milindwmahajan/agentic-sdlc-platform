@@ -327,7 +327,7 @@ def test_providers_archive_scoped_tree_and_sandbox_tarball(monkeypatch: pytest.M
         monkeypatch.setattr(
             sandbox,
             "execute",
-            lambda name: (
+            lambda name, *, formatter_input: (
                 1,
                 json.dumps(
                     {

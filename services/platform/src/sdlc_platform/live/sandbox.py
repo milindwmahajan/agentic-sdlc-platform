@@ -49,8 +49,25 @@ def supports_repair_focus(image: str) -> bool:
     )
 
 
-def execute(name: str) -> tuple[int, bytes]:
+MAX_LOG_BYTES = 400_000
+FORMAT_OVERHEAD_BYTES = 65_536
+
+
+def output_limit(formatter_input: dict[str, str] | None) -> int:
+    """Only format mode returns a complete JSON file map alongside diagnostics."""
+    if formatter_input is None:
+        return MAX_LOG_BYTES
+    from .policy import MAX_REPO_BYTES
+
+    # Budget for escaped source, formatting changes and bounded diagnostics.
+    # Neither a reported output length nor any candidate setting controls this cap.
+    size = len(json.dumps({"files": formatter_input}, ensure_ascii=True))
+    return min(2 * MAX_REPO_BYTES, max(MAX_LOG_BYTES, size + FORMAT_OVERHEAD_BYTES))
+
+
+def execute(name: str, *, formatter_input: dict[str, str] | None = None) -> tuple[int, bytes]:
     """Bound output as it arrives, including output from hostile source code."""
+    byte_limit = output_limit(formatter_input)
     timeout_s = get_adapter(adapter(profile())).resource_profile.timeout_s
     process = subprocess.Popen(
         ["docker", "start", "--attach", name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
@@ -69,7 +86,7 @@ def execute(name: str) -> tuple[int, bytes]:
                 if not chunk:
                     break
                 output.extend(chunk)
-                if len(output) > 400000:
+                if len(output) > byte_limit:
                     raise GateError("Sandbox output exceeds limit")
         return process.wait(timeout=10), bytes(output)
     finally:
@@ -209,7 +226,7 @@ def verify(
                 len(files),
                 stack_adapter=spec.id,
             ) as span:
-                code, output = execute(name)
+                code, output = execute(name, formatter_input=files) if normalize else execute(name)
                 duration = diagnostics.elapsed(started)
                 span.set_outputs(
                     {
