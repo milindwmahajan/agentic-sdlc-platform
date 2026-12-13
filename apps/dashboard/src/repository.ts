@@ -22,6 +22,12 @@ export function selectRepository(slug:string) {
 
 export type PlanApprovalMode = 'manual' | 'auto_when_clear';
 
+export function planApprovalLabel(mode: PlanApprovalMode | undefined): string {
+  if (mode === 'auto_when_clear') return 'Clear plans with zero blocking questions can be auto-approved.';
+  if (mode === 'manual') return 'Human plan approval is required before implementation.';
+  return 'Plan approval follows the repository policy.';
+}
+
 export function paidHandoffText(mode: PlanApprovalMode): string {
   return mode === 'auto_when_clear'
     ? 'I authorize paid planning and implementation. Clear plans (0 blocking questions) auto-approve. Merge requires human approval.'

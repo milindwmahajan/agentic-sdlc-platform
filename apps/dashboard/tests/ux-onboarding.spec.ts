@@ -1,15 +1,28 @@
 import { test, expect } from './fixtures';
 
 test('getting started guide launches simulation, dismisses persistently, and reopens', async ({ page }) => {
+  const existing = Array.from({length:100}, (_, i) => ({
+    id: `fixture-${i}`, title: `Previous run ${i}`, requirement: 'A saved test run',
+    mode: 'simulation', state: 'reviewed', revision: 1, generation: 1,
+    criteria: ['The saved test passes'], budget: 20, spent: 6, reserved: 0, cycle: 0,
+    plan: [], candidate: null, evidence: [], events: [],
+  }));
   await page.route('**/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/v1/health') return route.fulfill({ json: { status: 'ok' } });
-    if (path === '/v1/live/status') return route.fulfill({ json: { ready: false, reason: 'Configure API key' } });
+    if (path === '/v1/live/status') return route.fulfill({json:{ready:true, plan_approval_mode:'auto_when_clear'}});
+    if (path === '/v1/runs') return route.fulfill({json:existing});
+    if (path.startsWith('/v1/runs/')) return route.fulfill({json:existing[0]});
     return route.fulfill({ json: [] });
   });
   await page.goto('/');
   const guide = page.getByRole('region', { name: 'Getting started guide' });
   await expect(guide).toBeVisible();
+  await expect(guide).toContainText('Clear plans with zero blocking questions can be auto-approved.');
+  await expect(guide.getByRole('button', {name:'Create an epic', exact:true})).toBeVisible();
+  await expect(page.getByRole('button', {name:'+ Free simulation', exact:true})).toHaveClass(/primary/);
+  await expect(page.getByRole('button', {name:'+ Live pilot run', exact:true})).not.toHaveClass(/primary/);
+  await expect(page.getByRole('button', {name:/recent runs/i})).toContainText('Latest 100 loaded');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 
   await guide.getByRole('button', { name: 'Start a free simulation' }).click();
@@ -24,13 +37,9 @@ test('getting started guide launches simulation, dismisses persistently, and reo
   await page.reload();
   await expect(guide).toHaveCount(0);
 
-  const width = page.viewportSize()!.width;
-  if (width > 860) {
-    await page.locator('#app-sidebar').getByRole('button', { name: 'Quick start guide' }).click();
-  } else {
-    await page.locator('.detail').getByRole('button', { name: 'Quick start guide' }).click();
-  }
+  await page.getByRole('button', { name: 'Quick start guide', exact: true }).click();
   await expect(guide).toBeVisible();
+  await expect(guide).toBeFocused();
 });
 
 test('url hash workspace persists across reload, journey strip updates active step, and hides on governance', async ({ page }) => {

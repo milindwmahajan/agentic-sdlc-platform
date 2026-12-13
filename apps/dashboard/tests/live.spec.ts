@@ -55,6 +55,30 @@ test("live run uses its own endpoint and never claims CI or merge completion", a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
 
+test("issue intake shows and confirms the effective repository approval policy", async ({ page }) => {
+  await page.route("**/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/model-profile") return route.fulfill({json:{revision:0,selection:null,catalog:modelCatalog}});
+    if (path === "/v1/live/status") return route.fulfill({json:{ready:true,plan_approval_mode:"auto_when_clear"}});
+    if (path === "/v1/health") return route.fulfill({json:{status:"ok"}});
+    if (path === "/v1/live/runs") return route.fulfill({status:409,json:{detail:"Repository plan approval changed. Review the current policy before starting."}});
+    return route.fulfill({json:[]});
+  });
+  await page.goto("/");
+  await page.getByRole("button",{name:"+ Live pilot run",exact:true}).click();
+  const approval=page.getByLabel("Plan approval for this run");
+  await expect(page.getByText(/Clear plans with zero blocking questions can be auto-approved./).last()).toBeVisible();
+  await approval.selectOption("manual");
+  await expect(page.getByText("Human plan approval is required before implementation.",{exact:false})).toBeVisible();
+  await page.getByLabel("GitHub issue number (optional)",{exact:true}).fill("12");
+  await expect(approval).toHaveCount(0);
+  await expect(page.getByText(/Clear plans with zero blocking questions can be auto-approved./).last()).toBeVisible();
+  const request=page.waitForRequest(r=>r.url().endsWith("/v1/live/runs")&&r.method()==="POST");
+  await page.getByRole("button",{name:"Create live run",exact:true}).click();
+  expect((await request).postDataJSON()).toEqual({issue_number:12,expected_plan_approval_mode:"auto_when_clear"});
+  await expect(page.getByText("Repository plan approval changed. Review the current policy before starting.",{exact:false})).toBeVisible();
+});
+
 test("stopped live run shows the failing test and repair count", async ({ page }) => {
   const run = {id: "live-failure", mode: "live", title: "Concurrency check", requirement: "Bound task capacity",
     criteria: ["Concurrent requests preserve capacity"], state: "needs_attention", revision: 10, generation: 1,

@@ -104,7 +104,7 @@ test("mobile form fits viewport and excludes real integrations", async ({
     }),
   );
   await page.goto("/");
-  await page.getByRole("button", { name: "+ New simulation" }).click();
+  await page.getByRole("button", { name: "+ Free simulation" }).click();
   await expect(page.getByLabel("Business requirement")).toBeVisible();
   expect(
     await page.evaluate(
@@ -125,7 +125,7 @@ test("backend outage disables actions and marks stale state", async ({
     route.fulfill({ status: 503, json: { detail: "Unavailable" } }),
   );
   await page.goto("/");
-  await page.getByRole("button", { name: "+ New simulation" }).click();
+  await page.getByRole("button", { name: "+ Free simulation" }).click();
   await expect(
     page.getByRole("button", { name: "Create simulation", exact: true }),
   ).toBeDisabled();
@@ -171,7 +171,7 @@ test('initial connection is pending, not an outage; real failures still recover'
   await page.goto('/');
   await expect(page.locator('.connection')).toHaveText('Connecting to services…');
   await expect(page.getByText('Service connection unavailable.', {exact:false})).toHaveCount(0);
-  await page.getByRole('button', {name:'+ New simulation',exact:true}).click();
+  await page.getByRole('button', {name:'+ Free simulation',exact:true}).click();
   await expect(page.getByRole('button', {name:'Create simulation',exact:true})).toBeDisabled();
   await page.getByRole('button', {name:'Delivery Board',exact:true}).click();
   await expect(page.locator('.board-status')).toHaveText('Connecting to services…');
@@ -242,6 +242,6 @@ test('single run 404 keeps service connection online and falls back to list snap
   await page.goto('/');
   await expect(page.getByRole('heading', {name: 'Archived completed run'})).toBeVisible();
   await expect(page.getByText('Service connection unavailable.', {exact: false})).toHaveCount(0);
-  await page.getByRole('button', {name: '+ New simulation'}).click();
+  await page.getByRole('button', {name: '+ Free simulation'}).click();
   await expect(page.getByRole('button', {name: 'Create simulation', exact: true})).toBeEnabled();
 });

@@ -36,6 +36,6 @@ test('operator gate signs in, protects writes, exports evidence and signs out',a
 test('authentication outage fails closed with retry',async({page})=>{
  await page.route('**/v1/auth/status',r=>r.fulfill({status:503,json:{detail:'Unavailable'}}));
  await page.goto('/');await expect(page.getByRole('alert')).toContainText('Unable to verify operator access');
- await expect(page.getByRole('button',{name:'New simulation'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Free simulation'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Retry'})).toBeVisible();
 });

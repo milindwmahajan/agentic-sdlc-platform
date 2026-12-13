@@ -130,16 +130,18 @@ class LiveRequirement(BaseModel):
     model_selection: ModelSelection | None = None
     merge_mode: Literal["manual", "repository_default"] | None = None
     plan_approval_mode: Literal["repository_default", "manual", "auto_when_clear"] | None = None
-    title: str = Field(min_length=3, max_length=120)
-    requirement: str = Field(min_length=10, max_length=4000)
-    criteria: list[str] = Field(min_length=1, max_length=12)
+    expected_plan_approval_mode: Literal["manual", "auto_when_clear"] | None = None
+    title: str | None = Field(default=None, min_length=3, max_length=120)
+    requirement: str | None = Field(default=None, min_length=10, max_length=4000)
+    criteria: list[str] | None = Field(default=None, min_length=1, max_length=12)
     issue_number: int | None = Field(default=None, ge=1, le=1000000)
 
     @model_validator(mode="after")
     def validate_text(self):
-        if (
-            not self.title.strip()
-            or not self.requirement.strip()
+        if self.issue_number is None and (
+            not (self.title or "").strip()
+            or not (self.requirement or "").strip()
+            or not self.criteria
             or any(not c.strip() or len(c) > 500 for c in self.criteria)
         ):
             raise ValueError("Requirement and acceptance criteria cannot be blank or oversized")
@@ -323,9 +325,11 @@ async def health(request: Request):
 
 @app.get("/v1/live/status")
 async def live_status():
+    from .repositories.context import plan_approval_mode
+
     if os.environ.get("SDLC_MODE") != "hybrid":
         return {"ready": False, "reason": "Live execution is disabled. Configure the opt-in live runner."}
-    value = await asyncio.to_thread(runner_health)
+    value = {**await asyncio.to_thread(runner_health), "plan_approval_mode": plan_approval_mode()}
     selected = repository_current.get()
     if selected:
         value["repository"] = selected["repository"]
@@ -507,6 +511,15 @@ async def update_merge_policy(body: MergePolicyUpdate, request: Request):
     return result
 
 
+def _require_confirmed_plan_approval(expected):
+    from .repositories.context import plan_approval_mode
+
+    if expected is not None and expected != plan_approval_mode():
+        raise HTTPException(
+            409, "Repository plan approval changed. Review the current policy before starting."
+        )
+
+
 @app.post("/v1/live/runs", status_code=202)
 async def create_live(body: LiveRequirement, request: Request, idempotency_key: Annotated[UUID, Header()]):
     if os.environ.get("SDLC_MODE") != "hybrid":
@@ -514,6 +527,7 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
     if body.issue_number:
         from .tickets.routes import broker
 
+        _require_confirmed_plan_approval(body.expected_plan_approval_mode)
         result = await broker(request, {"action": "import_start", "number": body.issue_number})
         if not result.get("id"):
             raise HTTPException(422, result.get("readiness", {}).get("reasons", "Ticket is not ready"))
@@ -526,6 +540,8 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
         del data["merge_mode"]
     if data["plan_approval_mode"] is None:
         del data["plan_approval_mode"]
+    if data["expected_plan_approval_mode"] is None:
+        del data["expected_plan_approval_mode"]
     if data["model_selection"] is None:
         del data["model_selection"]
     run_id = "live-" + str(uuid5(NAMESPACE_URL, str(idempotency_key)))
@@ -552,6 +568,8 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
             "mode": "live",
             "dispatch_status": (await asyncio.to_thread(direct_dispatch.get, run_id))["status"],
         }
+    if body.plan_approval_mode in {None, "repository_default"}:
+        _require_confirmed_plan_approval(body.expected_plan_approval_mode)
     state = await asyncio.to_thread(_effective_live_state, await live_status())
     if not state["ready"]:
         raise HTTPException(503, state["reason"])
