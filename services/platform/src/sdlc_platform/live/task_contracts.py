@@ -48,6 +48,8 @@ def approval_payload(context, discussion=True):
         keys.append("external_ticket")
     if discussion:
         keys.append("discussion")
+    if "criterion_policy" in context:
+        keys.append("criterion_policy")
     if "task_contract" in context:
         keys.append("task_contract")
     if "merge_policy" in context:

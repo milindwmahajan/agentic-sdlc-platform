@@ -10,6 +10,8 @@
 
 Acceptance evidence is advisory. Python independent top-level tests can use names such as test_ac1_capacity to associate results with AC-1. Only executions on the matching candidate and independent module count. A controlled broken implementation failed its test. Green names cannot establish semantic coverage. Keep enforcement disabled pending a five-person first-use study, human-only sign-off decisions, and a separate negative-control review. Prior images need a new approved sandbox baseline before producing this evidence.
 
+Leave SDLC_CRITERION_PILOT_REPOSITORY unset. The optional stricter gate applies to new manual Python plans in one named repository, excluding recovery runs. The approval digest includes the policy. Each automated criterion needs a mapped pass in addition to the existing publication checks. Human-only requirements must stay outside that pilot until a sign-off path is validated. Removing the setting restores defaults for new plans only.
+
 ## No production retrieval change
 
 One isolated synthetic pagination task used a deliberately incomplete response as the starting point for two independent correction trials. Both used the configured GPT-5.4 snapshot, low reasoning and 1,500 maximum output tokens. The base prompt used the existing retrieval path. The other added one fixed, scoped hint about exclusive bounds and copying. No repository content, answer key, credentials or external writes were provided to the model.

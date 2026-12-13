@@ -362,6 +362,16 @@ def live_prepare(request: dict) -> dict:
         ):
             raise GateError("Ticket trigger authorization changed before paid planning")
     stack_spec = get_adapter(adapter(context["profile"]))
+    # Opt-in is limited to a single Python repository and new manual plans.
+    target = os.environ.get("SDLC_CRITERION_PILOT_REPOSITORY")
+    if (
+        target
+        and target == context["profile"].get("repository")
+        and stack_spec.id == PYTHON
+        and plan_mode == "manual"
+        and not recovery
+    ):
+        context["criterion_policy"] = "require_independent_cases_v1"
     context["task_contract"] = (
         stack_spec.default_task_contract
         if stack_spec.id != PYTHON
@@ -858,6 +868,13 @@ def live_publish(request: dict) -> dict:
     validate_run_configuration(request["context"]["model_config"])
     if request["context"]["profile"] != profile() or request["context"]["image"] != image_id():
         raise GateError("Execution policy or image changed; publication blocked")
+    if request["context"].get("criterion_policy"):
+        from .criterion_results import pilot_eligible
+
+        if not pilot_eligible(request["evidence"], request["candidate"], len(request["context"]["criteria"])):
+            raise GateError(
+                "Independent criterion evidence missing. Review unmapped or manual criteria before replanning."
+            )
     if not verify_evidence(request["evidence"], request["candidate"]):
         raise GateError("Required candidate-bound evidence is missing or failed")
     context = request["context"]

@@ -262,6 +262,13 @@ class LiveWorkflow:
         plan = context["plan"]
         self.s["plan"] = [
             *plan["steps"],
+            *(
+                [
+                    "Each criterion requires a passing independent test. Manual-only criteria block publication."
+                ]
+                if context.get("criterion_policy")
+                else []
+            ),
             *["Decision: " + x for x in plan.get("decisions", [])],
             *["Risk: " + x for x in plan["risks"]],
             *[f"AC-{i + 1}: {x}" for i, x in enumerate(plan["acceptance_tests"])],
