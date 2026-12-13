@@ -163,6 +163,7 @@ test('1-click goal save and generate, auto-load AI proposal, interactive waves a
  await page.getByLabel('Epic title',{exact:true}).fill('One click epic');
  await page.getByLabel('Business outcome',{exact:true}).fill('Create goal and queue AI generation immediately.');
  await page.getByLabel('Success criteria (one per line)',{exact:true}).fill('Tasks can be read and renamed');
+ await page.getByRole('radio',{name:/Plan with AI/}).check();
  await page.getByRole('checkbox',{name:/I authorize creating this epic and running one paid epic planning call/}).check();
  await page.getByRole('button',{name:'Save Goal & Generate AI Proposal',exact:true}).click();
  await page.getByRole('button',{name:'Refresh epics',exact:true}).click();
@@ -209,6 +210,7 @@ test('1-click partial failure keeps epic selected and failed AI jobs surface err
  await expect(page.locator('.epic-ticket .badge',{hasText:'Size S'}).first()).toBeVisible();
  await expect(page.locator('code.file-chip',{hasText:'src/task_tracker/api.py'}).first()).toBeVisible();
  await expect(page.getByText('Affects T2, T3',{exact:true})).toBeVisible();
+ await page.getByRole('radio',{name:/Plan with AI/}).check();
  await page.getByRole('checkbox',{name:/I authorize creating this epic and running one paid epic planning call/}).check();
  await page.getByRole('button',{name:'Save Goal & Generate AI Proposal',exact:true}).click();
  await expect(page.getByRole('alert')).toContainText('Planner unavailable');
@@ -263,4 +265,31 @@ test('epic section jump links preserve #epics hash and primary CTA follows gate 
  await page.getByLabel('Epic title').fill('Search UI updated');
  await expect(saveBtn).toHaveClass(/primary/);
  await expect(submitBtn).not.toHaveClass(/primary/);
+});
+
+test('draft survives workspace navigation and old answers cannot reach a new paid plan',async({page})=>{
+ const calls=await setup(page);
+ await create(page);
+ await page.getByLabel('Clarification answers').fill('Only for the first epic');
+ await page.getByRole('button',{name:'New epic',exact:true}).click();
+ await page.getByRole('button',{name:'Discard edits & switch'}).click();
+ const title=page.getByLabel('Epic title');
+ await title.fill('Search pagination');
+ await page.getByLabel('Business outcome').fill('Browse matching tasks in pages');
+ const criteria=page.getByLabel('Success criteria (one per line)');
+ await criteria.fill('Keep search results ordered');
+ await criteria.press('Enter');
+ await criteria.pressSequentially('Preserve counts');
+ await expect(criteria).toHaveValue('Keep search results ordered\nPreserve counts');
+ await page.getByRole('radio',{name:/Plan with AI/}).check();
+ const consent=page.getByRole('checkbox',{name:/I authorize creating/});
+ await consent.check();
+ await page.getByRole('button',{name:'Backlog',exact:true}).click();
+ await page.getByRole('button',{name:'Epics & Queue',exact:true}).click();
+ await expect(title).toHaveValue('Search pagination');
+ await expect(consent).not.toBeChecked();
+ await expect(page.getByRole('button',{name:'Create epic',exact:true})).toHaveCount(0);
+ await consent.check();
+ await page.getByRole('button',{name:'Save Goal & Generate AI Proposal'}).click();
+ await expect.poll(()=>calls.find(call=>call.paid_acknowledged)?.answer).toBe('');
 });

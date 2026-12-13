@@ -37,6 +37,7 @@ type Evidence = {
   criteria?: string[];
 };
 type Run = {
+  estimated_cost_usd?: number | null;
   local_verification?: LocalVerification;
   mode?: "simulation" | "live";
   repository?: string;
@@ -425,6 +426,17 @@ function App() {
       setBusy(false);
     }
   }
+  function openRun(id:string) {
+    setSelected(id);
+    setRun(current=>current?.id===id ? current : runs.find(entry=>entry.id===id)??null);
+    navigate("runs");
+    requestAnimationFrame(()=>document.getElementById("run-progress")?.focus());
+  }
+  const firstEvent=run?.events[0];
+  const lastEvent=run?.events.at(-1);
+  const elapsedSeconds=firstEvent && lastEvent
+    ? Math.round((Date.parse(lastEvent.timestamp)-Date.parse(firstEvent.timestamp))/1000)
+    : 0;
   const isLive = run?.mode === "live";
   const approvalLabel = run?.plan_approval_mode === "auto_when_clear" ? "Clear plans may be auto-approved" : run?.plan_approval_mode === "manual" || run?.mode === "simulation" ? "Human plan approval required" : "Plan approval follows the run policy";
   const closed = (r: Run) => ["cancelled", "reviewed", "expired", "pr_opened", "pr_open_clean", "pr_behind_base", "pr_conflicted", "pr_merged", "pr_closed_unmerged", "pr_status_pending", "merged", "merge_unconfirmed"].includes(r.state) || (r.mode === "live" && r.state === "needs_attention");
@@ -608,8 +620,8 @@ function App() {
           </div>
         )}
         {workspace === "product-owner" && <ProductOwner onOpen={openOwnerTarget}/>}
-        {workspace === "analytics" && <Analytics onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}}/>}
-        {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
+        {workspace === "analytics" && <Analytics onOpenRun={openRun}/>}
+        {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={openRun} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
         {workspace === "repositories" && <div className="repo-governance-layout"><Repositories mode="workspace" initialSlug={manageRepoSlug} /><MergeSettings request={api}/></div>}
         {showModels && <section className="panel model-profile" aria-label="Model configuration">
           <div className="section-title"><h2>Default model profile</h2><button disabled={busy||modelLoading} onClick={()=>void loadModels()}>Reload profile</button></div>
@@ -629,9 +641,9 @@ function App() {
           {catalog && <ModelProviders catalog={catalog} disabled={busy} onRefresh={() => loadModels()} onMessage={setModelMessage} />}
         </section>}
         {showOperations && <SystemHealth/>}
-        {workspace === "epics" && <Epics initialEpicId={focusEpicId} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}}/>}
-        {showBacklog && <Backlog initialItemId={boardTicket} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onEpics={openEpic}/>}
-        {showTickets && <TicketIntake onStarted={()=>{}} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}}/>}
+        <Epics active={workspace === "epics"} runs={runs} initialEpicId={focusEpicId} onOpenRun={openRun} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}}/>
+        {showBacklog && <Backlog initialItemId={boardTicket} onOpenRun={openRun} onEpics={openEpic}/>}
+        {showTickets && <TicketIntake onStarted={()=>{}} onOpenRun={openRun}/>}
         {showForm && (
           <form className="panel form" onSubmit={create}>
             <div className="section-title">
@@ -817,8 +829,12 @@ function App() {
               </div>
             ) : (
               <>
-                <div className="journey panel">
+                <div id="run-progress" tabIndex={-1} className="journey panel">
                   <div className="section-title"><h2>Workflow progress</h2><span>Generation {run.generation}</span></div>
+                  {isLive && lastEvent && <p className="helper">
+                    {label(run.state)} · {lastEvent.message}
+                    {elapsedSeconds>0 && <span> · {elapsedSeconds}s through latest event</span>}
+                  </p>}
                   {["cancelled", "expired", "needs_attention"].includes(run.state) ? <p className="journey-paused">{stoppedReason(run)}</p> :
                   <ol className="stages" aria-label="Workflow progress">{stages.map((name, i) => <li key={name} className={i < stage || journeyComplete ? "done" : i === stage ? "current" : ""} aria-current={i === stage && !journeyComplete ? "step" : undefined}><span>{i < stage || journeyComplete ? "✓" : String(i + 1).padStart(2, "0")}</span><strong>{name}</strong></li>)}</ol>}
                 </div>
@@ -868,6 +884,7 @@ function App() {
                     <span>
                       Repairs <b>{run.cycle}</b>
                     </span>
+                    {isLive && !!run.model_usage?.length && <span>Estimated run cost <b>{run.estimated_cost_usd==null?'Pricing incomplete':'$'+run.estimated_cost_usd.toFixed(4)}</b></span>}
                     {isLive && !!run.model_usage?.length && <span>Reported tokens <b>{run.model_usage.reduce((sum, u) => sum + (typeof u.usage?.total_tokens === "number" ? u.usage.total_tokens : 0), 0).toLocaleString()}</b></span>}
                   </div>
                   {isLive && run.discussion_enabled && <p className="helper">Discussion calls: {run.discussion_spent ?? 0}/{run.discussion_budget}. Completed or reserved calls: {run.spent + run.reserved + (run.discussion_spent ?? 0)}.</p>}
@@ -1009,7 +1026,7 @@ function App() {
                     )}
                   </div>
                 )}
-                {isLive && !!run.verification_failures?.length && <div className="panel"><h2>Verification failures</h2><p>Pre-publication checks. Repeated failures on unchanged inputs can stop repair early.</p><ul>{run.verification_failures.map((failure, i) => <li key={i}>{failure.code ? `${failure.path}:${failure.line} · ${failure.code}` : failure.kind}<pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{failure.summary}</pre></li>)}</ul></div>}
+                {isLive && !!run.verification_failures?.length && <div className="panel"><h2>Verification failures</h2><p>Review the failed checks and the latest repair in Run timeline before starting a paid retry.</p><p>Pre-publication checks. Repeated failures on unchanged inputs can stop repair early.</p><ul>{run.verification_failures.map((failure, i) => <li key={i}>{failure.code ? `${failure.path}:${failure.line} · ${failure.code}` : failure.kind}<pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{failure.summary}</pre></li>)}</ul></div>}
                 {isLive && !!run.model_usage?.length && <div className="panel"><h2>Model usage</h2><p>Reported tokens per completed call. Failed calls may incur usage not reported here.</p><ul>{run.model_usage.map((u, i) => <li key={i}>{label(u.role)} · {u.provider || "model provider"} / {u.model} · {u.usage.total_tokens ?? "unknown"} tokens</li>)}</ul></div>}
                 <div className="panel">
                   <div className="section-title">
@@ -1075,7 +1092,7 @@ function App() {
         runs={runs}
         theme={theme}
         onNavigate={(id) => { if (id === "models") void loadModels(); navigate(id as Workspace); }}
-        onSelectRun={(id) => { setSelected(id); setRun(null); navigate("runs"); }}
+        onSelectRun={openRun}
         onNewSimulation={openSimulationForm}
         onNewLive={openLiveForm}
         onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}

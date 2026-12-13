@@ -24,7 +24,7 @@ test('onboard, preflight, select and bind API requests to ready repository',asyn
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
  await page.getByLabel('Active repository',{exact:true}).selectOption('team/python-app');
  await expect(page.getByLabel('Active repository',{exact:true})).toHaveValue('team/python-app');
- expect(profiles()).toContain('team/python-app');
+ await expect.poll(profiles).toContain('team/python-app');
 });
 test('editing invalidates preflight and requires saving before checking again',async({page})=>{
  await fixture(page);await page.getByRole('button',{name:'Existing pilot · ready · v1'}).click();

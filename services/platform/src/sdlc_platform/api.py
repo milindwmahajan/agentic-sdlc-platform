@@ -604,6 +604,19 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
     return {"id": run_id, "mode": "live", "dispatch_status": intent["status"]}
 
 
+def _run_summary(snapshot: dict) -> dict:
+    from .analytics_pricing import estimate_call
+
+    state = trace_overlay(pr_overlay(snapshot))
+    usage = state.get("model_usage") or []
+    if not usage:
+        return state
+    prices = [estimate_call(record) for record in usage]
+    expected = state.get("spent", 0) + state.get("discussion_spent", 0)
+    complete = not state.get("reserved") and len(usage) >= expected and None not in prices
+    return {**state, "estimated_cost_usd": sum(prices) if complete else None}
+
+
 @app.get("/v1/runs")
 async def runs():
     from .repositories.context import selected
@@ -612,7 +625,7 @@ async def runs():
     repo = selected()
     return await asyncio.to_thread(
         lambda: [
-            trace_overlay(pr_overlay(s))
+            _run_summary(s)
             for s in list_snapshots()
             if not repo or s.get("mode") != "live" or s.get("repository", PILOT) == repo
         ]
@@ -678,7 +691,7 @@ async def get_run(run_id: str, request: Request):
             ):
                 return {**archived, "workflow_status": "queued"}
             if archived and archived.get("state") in _TERMINAL_SNAPSHOT_STATES:
-                state = await asyncio.to_thread(lambda: trace_overlay(pr_overlay(archived)))
+                state = await asyncio.to_thread(_run_summary, archived)
                 return {**state, "workflow_status": "completed"}
         raise
     if desc.status == WorkflowExecutionStatus.COMPLETED:
@@ -687,7 +700,7 @@ async def get_run(run_id: str, request: Request):
         state = await handle.query("snapshot")
     if not state:
         raise HTTPException(503, "Run is initializing")
-    state = await asyncio.to_thread(lambda: trace_overlay(pr_overlay(state)))
+    state = await asyncio.to_thread(_run_summary, state)
     return {**state, "workflow_status": desc.status.name.lower()}
 
 

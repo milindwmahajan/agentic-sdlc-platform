@@ -264,3 +264,17 @@ def test_real_postgres_run_traces_if_configured(monkeypatch):
     assert storage.get_run_trace_dotted_order("live-pg-1") == "20261209T000000Zpg1"
     assert storage.trace_overlay({"id": "live-pg-1"})["trace"] == row
     assert tracing.safe_trace_url(row["trace_url"]) == row["trace_url"]
+
+
+def test_run_estimate_requires_complete_pricing(monkeypatch):
+    monkeypatch.setattr(api, "pr_overlay", lambda state: state)
+    monkeypatch.setattr(api, "trace_overlay", lambda state: state)
+    call = {
+        "provider": "openai",
+        "model": "gpt-5.4",
+        "usage": {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
+    }
+    run = {"model_usage": [call], "spent": 1}
+    assert api._run_summary(run)["estimated_cost_usd"] > 0
+    for change in ({"reserved": 1}, {"discussion_spent": 1}, {"model_usage": [{}]}):
+        assert api._run_summary({**run, **change})["estimated_cost_usd"] is None
