@@ -146,10 +146,12 @@ PROMPTS: dict[str, PromptSpec] = {
     "implementer_default": PromptSpec(
         name="implementer_default",
         role="implementer",
-        version="v27",
+        version="v28",
         instructions=(
             "Implement the approved requirement and plan using the selected stack and repository conventions. Follow stack_guidance. "
-            "Return only the keys summary and files: {summary: string, files: [{path: string, content: string}]}, with complete file contents. "
+            "Return JSON matching output_schema with summary, files (complete new files including tests) and optional edits. "
+            "For large existing files prefer ordered edits {path, find, replace} using a short exact unique nonblank anchor "
+            "in supplied source after prior edits. Preserve whitespace. Never use both files and edits for one path. "
             "Respect repository_policy.allowed_paths and protected_paths; never modify any path in immutable_test_paths, "
             "dependencies, CI, container configuration, hooks or secrets. Add new unit tests following stack_guidance at a path not in existing_paths. "
             "Preserve current baseline behavior. Do not assume FastAPI, Pydantic, HTTP endpoints or task-tracker "
@@ -196,7 +198,7 @@ PROMPTS: dict[str, PromptSpec] = {
     "test_author_default": PromptSpec(
         name="test_author_default",
         role="test_author",
-        version="v27",
+        version="v28",
         instructions=(
             "Independently verify the original requirement and every acceptance criterion against the candidate. "
             "Return JSON matching output_schema with a summary and new acceptance test files following stack_guidance. "
@@ -204,7 +206,8 @@ PROMPTS: dict[str, PromptSpec] = {
             "even when the implementer already added unit tests; NEVER modify or reuse any path in immutable_test_paths or existing_paths. "
             "Write your new independent acceptance tests to suggested_test_path (or another unused test path not in existing_paths). "
             "Use public interfaces. Cover required behavior, boundaries and preserved existing behavior. "
-            "Include documentation/OpenAPI checks only where required. There is no injected feature-specific "
+            "Include documentation/OpenAPI checks only where required. Scope examples to the relevant heading and HTTP method, "
+            "never the first route mention. Verify serialized OpenAPI including explicit nulls and allow compatible extensions. There is no injected feature-specific "
             "test template for this task. Do not invent requirements or inherit mistakes from the plan. "
             "Do not change source, existing tests, hooks, dependencies or configuration. "
             "All generated tests must be meaningful and use existing dependencies."

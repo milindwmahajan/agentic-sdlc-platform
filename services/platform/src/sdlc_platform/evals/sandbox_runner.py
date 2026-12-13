@@ -9,7 +9,15 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..live import sandbox
-from ..live.policy import Changes, GateError, RepairChanges, content_digest, safe_path, validate_repair
+from ..live.policy import (
+    Changes,
+    GateError,
+    ImplementationChanges,
+    RepairChanges,
+    content_digest,
+    safe_path,
+    validate_repair,
+)
 from ..repositories import context as repo_context
 from ..stacks import PYTHON, get_adapter
 
@@ -159,8 +167,9 @@ def evaluate_implementer_candidate(
     if not isinstance(outputs, dict) or outputs.get("_error"):
         return outputs
     try:
-        changes = Changes.model_validate(outputs)
-    except ValidationError:
+        changes = ImplementationChanges.model_validate(outputs).expand(case["inputs"].get("files", {}))
+        outputs = changes.model_dump()
+    except (ValidationError, GateError):
         return {
             **outputs,
             "_execution": {

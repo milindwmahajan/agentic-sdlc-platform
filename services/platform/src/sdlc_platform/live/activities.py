@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import re
 import time
@@ -14,10 +15,11 @@ from . import diagnostics, prompts, tracing
 from .acceptance_contract import validate_title_examples
 from .baseline import enforce_baseline_evidence
 from .catalog import validate_model_access, validate_run_configuration
-from .models import Model, configuration
+from .models import InvalidProviderOutput, Model, configuration, model_payload
 from .policy import (
     Changes,
     GateError,
+    ImplementationChanges,
     Plan,
     PlanDiscussion,
     RepairChanges,
@@ -278,6 +280,14 @@ def model_context(context: dict, files: dict | None = None):
     return payload
 
 
+def _activity_completion(role, instructions, payload):
+    try:
+        return Model().complete(role, instructions, payload)
+    except InvalidProviderOutput as exc:
+        # Keep the activity's normal invalid-result handling and billing metadata.
+        return {}, {**exc.record, "output_rejected": True}
+
+
 @guarded
 def live_prepare(request: dict) -> dict:
     if (request.get("_repository_profile") or profile()).get("max_calls", 10) < 5:
@@ -381,7 +391,7 @@ def live_prepare(request: dict) -> dict:
         if stack_spec.id != PYTHON
         else select_contract(context["criteria"], context["profile"].get("repository"))
     )
-    value, usage = Model().complete(
+    value, usage = _activity_completion(
         "planner",
         prompts.get_prompt(
             "planner_create_task" if contract_for(context) == CREATE_TASK else "planner_default"
@@ -412,7 +422,7 @@ def live_prepare(request: dict) -> dict:
 @guarded
 def live_discuss_plan(request: dict) -> dict:
     context = request["context"]
-    value, usage = Model().complete(
+    value, usage = _activity_completion(
         "planner",
         prompts.get_prompt("discuss_plan").instructions,
         {
@@ -446,25 +456,40 @@ def live_implement(context: dict) -> dict:
         gh.fresh(context)
     stack_id = adapter(context["profile"])
     ws_root = context["profile"].get("workspace_root", "")
-    value, usage = Model().complete(
+    legacy = contract_for(context) == CREATE_TASK
+    schema = Changes if legacy else ImplementationChanges
+    payload = {
+        **model_context(context),
+        **(
+            {"correction": context["implementation_correction"]}
+            if context.get("implementation_correction")
+            else {}
+        ),
+        "existing_paths": sorted(context["files"]),
+        "immutable_test_paths": sorted(p for p in context["files"] if is_test(p, stack_id, ws_root)),
+        "output_schema": schema.model_json_schema(),
+    }
+    value, usage = _activity_completion(
         "implementer",
-        prompts.get_prompt(
-            "implementer_create_task" if contract_for(context) == CREATE_TASK else "implementer_default"
-        ).instructions,
-        {
-            **model_context(context),
-            **(
-                {"correction": context["implementation_correction"]}
-                if context.get("implementation_correction")
-                else {}
-            ),
-            "existing_paths": sorted(context["files"]),
-            "immutable_test_paths": sorted(p for p in context["files"] if is_test(p, stack_id, ws_root)),
-            "output_schema": Changes.model_json_schema(),
-        },
+        prompts.get_prompt("implementer_create_task" if legacy else "implementer_default").instructions,
+        payload,
     )
+    if usage.get("output_rejected"):
+        return {
+            "error": "Provider returned unusable implementation output. No changes applied. Check the output limit or split the ticket.",
+            "stop_code": "incomplete_output",
+            "usage": usage,
+        }
     try:
-        changes = Changes.model_validate(_normalize_changes(value, allowed_keys={"summary", "files"}))
+        if isinstance(value, dict) and "edits" in value:
+            if legacy:
+                raise GateError("This contract requires complete files")
+            response = ImplementationChanges.model_validate(value)
+            # Only expose anchors from files that survived the actual request byte limit.
+            sent = json.loads(model_payload(payload, context["model_config"]["max_context_bytes"]))
+            changes = response.expand(sent["source"])
+        else:
+            changes = Changes.model_validate(_normalize_changes(value, allowed_keys={"summary", "files"}))
         files = apply_changes(context["files"], changes, "implementer")
         if not any(is_test(p, stack_id, ws_root) and p not in context["files"] for p in files):
             raise GateError("Implementation must include new unit tests")
@@ -508,7 +533,7 @@ def live_test_author(request: dict) -> dict:
     repo_prof = request["context"].get("profile", {})
     stack_id = adapter(repo_prof)
     ws_root = repo_prof.get("workspace_root", "")
-    value, usage = Model().complete(
+    value, usage = _activity_completion(
         "test_author",
         prompts.get_prompt("test_author_create_task" if legacy else "test_author_default").instructions,
         {
@@ -679,7 +704,7 @@ def live_repair(request: dict) -> dict:
     repair_instruction = prompts.get_prompt(stack_spec.repair_prompt_key).instructions
     if stack_spec.append_guidance_to_repair:
         repair_instruction += stack_spec.format_guidance(context["profile"])
-    value, usage = Model().complete(
+    value, usage = _activity_completion(
         "implementer",
         repair_instruction,
         {
@@ -744,7 +769,7 @@ def live_test_repair(request: dict) -> dict:
     ):
         raise GateError("Test repair requires explicit lint findings in its own generated files")
     feedback = [{**f, "finding_id": f"F-{i + 1}"} for i, f in enumerate(request["failures"])]
-    value, usage = Model().complete(
+    value, usage = _activity_completion(
         "test_author",
         prompts.get_prompt("test_repair").instructions,
         {
@@ -832,6 +857,13 @@ def contract_review_hints(context: dict, files: dict) -> list[dict]:
                 line,
             ):
                 reason = "Closed parameter list"
+            elif "readme" in line.lower() and (
+                ("re.split(" in line and " in " in line)
+                or re.search(r"""readme\.(?:index|find|split)\(\s*['"][^#'"]*/""", line, re.IGNORECASE)
+            ):
+                reason = (
+                    "Check that README examples are scoped by heading and method, not the first route mention"
+                )
             elif re.match(r"\s*for\s+[^:]+in\s+paths\.items\(\)", line):
                 reason = "Check whether this assertion applies to every route"
             else:
@@ -855,7 +887,7 @@ def live_review(request: dict) -> dict:
         review_context["retrieval_required_paths"] = [
             p for p, c in request["files"].items() if c != request["context"]["files"].get(p)
         ]
-    value, usage = Model().complete(
+    value, usage = _activity_completion(
         kind,
         prompts.get_prompt(kind).instructions,
         {

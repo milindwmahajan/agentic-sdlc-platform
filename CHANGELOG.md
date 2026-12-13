@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Large implementations can use exact edits alongside complete new test files. Studio checks the reconstructed files against the same path, size and test protections.
+- Oversized reviews can carry reversible baseline edits alongside the full candidate. Incomplete provider responses retain reported usage and cannot apply partial changes.
+
 - Studio checks outgoing model requests and candidate files for credential signatures, rejects added lint suppressions, and rechecks dependency manifests before formatting and committing.
 - Analytics suggests lower-cost models for a controlled trial when matched runs have complete pricing and verification evidence. Operator-selected models remain unchanged.
 - Added the offline Task Tracker 02 epic with five dependent tickets and a readiness test.
