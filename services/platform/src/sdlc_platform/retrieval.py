@@ -189,6 +189,7 @@ def context_source(context, files=None):
     used = sum(len(c) for c in source.values())
     if used > MAX_CONTEXT_CHARS:
         raise GateError("Required context exceeds review budget; split the ticket into smaller changes")
+    optional = []
     for hit in hits:
         path = hit["path"]
         if path in source or path == "uv.lock" or path not in current:
@@ -197,11 +198,13 @@ def context_source(context, files=None):
         if used + size > MAX_CONTEXT_CHARS:
             continue
         source[path] = current[path]
+        optional.append(path)
         used += size
     return {p: source[p] for p in sorted(source)}, {
         "repository_id": repository,
         "commit_sha": sha,
         "matches": hits,
+        "_optional_paths": optional,
         "catalog": sorted(current),
         "workspace_digest": digest(current),
         "uncommitted_paths": sorted(required),
