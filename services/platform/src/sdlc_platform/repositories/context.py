@@ -34,3 +34,9 @@ def for_slug(slug, ready=False):
     from .store import execution
 
     return scope(execution(slug, ready=ready))
+
+
+def plan_approval_mode():
+    from ..live.policy import profile
+
+    return profile().get("plan_approval_mode", "manual")

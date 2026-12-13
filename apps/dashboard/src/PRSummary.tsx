@@ -1,11 +1,12 @@
 import React from 'react';
 
-type EvidenceItem = {
-  kind: string;
-  status: string;
-  tests: number | null;
-  findings?: string[];
-  advisories?: string[];
+export type LocalVerification = {
+  candidate: string;
+  verified: boolean;
+  passed_checks: number;
+  required_checks: number;
+  tests: number;
+  advisories: number;
 };
 
 type PRSummaryRun = {
@@ -15,7 +16,7 @@ type PRSummaryRun = {
   pr?: { url: string; number: number; candidate?: string } | null;
   pr_lifecycle?: { state?: string; head?: string; base?: string; external_head?: boolean };
   merge_policy?: { mode: 'manual' | 'automatic'; revision: number };
-  evidence?: EvidenceItem[];
+  local_verification?: LocalVerification;
 };
 
 const prStateLabel: Record<string, string> = {
@@ -35,11 +36,8 @@ const prStateLabel: Record<string, string> = {
 export function PRSummary({ run }: { run: PRSummaryRun }) {
   if (!run.pr) return null;
 
-  const evidence = run.evidence ?? [];
-  const passedChecks = evidence.filter((e) => e.status === 'passed' && e.tests !== 0).length;
-  const totalTests = evidence.reduce((sum, e) => sum + (typeof e.tests === 'number' ? e.tests : 0), 0);
-  const findingsCount = evidence.reduce((sum, e) => sum + (e.findings?.length ?? 0), 0);
-  const advisoriesCount = evidence.reduce((sum, e) => sum + (e.advisories?.length ?? 0), 0);
+  const verification = run.local_verification;
+  const observedHead = run.pr_lifecycle?.head;
 
   const lifecycleKey = run.pr_lifecycle?.state || run.state;
   const statusText = prStateLabel[lifecycleKey] || lifecycleKey.replaceAll('_', ' ');
@@ -76,12 +74,16 @@ export function PRSummary({ run }: { run: PRSummaryRun }) {
       <div className="pr-summary-tile">
         <small>LOCAL VERIFICATION</small>
         <strong>
-          {evidence.length ? `${passedChecks}/${evidence.length} checks passed` : 'Evidence pending'}
+          {verification ? `${verification.passed_checks}/${verification.required_checks} required checks passed` : 'Evidence unavailable'}
         </strong>
+        {verification && <span>
+          Candidate <code>{verification.candidate.slice(0, 7)}</code>
+          {observedHead && observedHead !== verification.candidate && ' · PR head differs'}
+          {!verification.verified && ' · Verification incomplete'}
+        </span>}
         <span>
-          {totalTests > 0 ? `${totalTests} tests executed` : 'No test count reported'}
-          {findingsCount > 0 ? ` · ${findingsCount} blocking` : ''}
-          {advisoriesCount > 0 ? ` · ${advisoriesCount} advisories` : ''}
+          {verification?.tests ? `${verification.tests} tests executed` : 'No verified test count reported'}
+          {verification && verification.advisories > 0 && ` · ${verification.advisories} ${verification.advisories === 1 ? 'advisory' : 'advisories'}`}
         </span>
       </div>
 

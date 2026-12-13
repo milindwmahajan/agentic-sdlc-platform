@@ -1,7 +1,7 @@
 import {test,expect} from './fixtures';
 const event=(state:string,sequence=1)=>({state,sequence,message:`Recorded ${state} activity`,timestamp:new Date().toISOString()});
 const run=(id:string,state:string,extra:Record<string,unknown>={})=>({id,title:`Ticket ${id}`,state,mode:'live',repository:'team/service',cycle:0,requirement:'Example requirement for testing',criteria:[],revision:1,generation:1,budget:10,spent:0,reserved:0,evidence:[],plan:null,candidate:null,events:[event(state)],...extra});
-async function open(page:any,state:{runs:any[];items:any[];epics?:any[];epicDetails?:any[];fail?:boolean}){
+async function open(page:any,state:{runs:any[];items:any[];epics?:any[];epicDetails?:any[];fail?:boolean;planMode?:string}){
  await page.addInitScript(()=>sessionStorage.setItem('sdlc.repository','team/service'));
  await page.route('**/v1/**',async(route:any)=>{
   const path=new URL(route.request().url()).pathname;
@@ -13,7 +13,7 @@ async function open(page:any,state:{runs:any[];items:any[];epics?:any[];epicDeta
   if(path.endsWith('/handoff')&&route.request().method()==='POST')return route.fulfill({json:{id:'handoff-test'}});
   if(path.endsWith('/retry')&&route.request().method()==='POST'){const queued=run('live-retry-2','queued',{mode:'live',revision:0});state.runs.unshift(queued);return route.fulfill({status:202,json:{id:'live-retry-2'}});}
   if(path==='/v1/runs'&&state.fail)return route.fulfill({status:503,json:{}});
-  const data=path==='/v1/board'?{runs:state.runs,items:state.items.map(i=>({repository:'team/service',...i})),epics:state.epics||[]}:path==='/v1/epics'?{epics:state.epicDetails||[],queue:[],plan_approval_mode:'manual'}:path==='/v1/runs'?state.runs:path.startsWith('/v1/runs/')?state.runs.find(r=>r.id===path.split('/').at(-1)):path==='/v1/backlog'?{items:state.items,jobs:[],sessions:[],publish_capability:{}}:path==='/v1/health'?{status:'ok'}:path==='/v1/live/status'?{ready:true}:[];
+  const data=path==='/v1/board'?{runs:state.runs,items:state.items.map(i=>({repository:'team/service',...i})),epics:state.epics||[],plan_approval_mode:state.planMode||'manual'}:path==='/v1/epics'?{epics:state.epicDetails||[],queue:[],plan_approval_mode:'manual'}:path==='/v1/runs'?state.runs:path.startsWith('/v1/runs/')?state.runs.find(r=>r.id===path.split('/').at(-1)):path==='/v1/backlog'?{items:state.items,jobs:[],sessions:[],publish_capability:{}}:path==='/v1/health'?{status:'ok'}:path==='/v1/live/status'?{ready:true}:[];
   await route.fulfill({json:data||{}});
  });
  await page.goto('/');await page.getByRole('button',{name:'Delivery Board',exact:true}).click();
@@ -160,6 +160,21 @@ test('inline backlog handoff requires paid acknowledgement and matching approved
  const request=page.waitForRequest(r=>r.url().endsWith('/handoff'));
  await start.click();expect((await request).postDataJSON().approved_revision).toBe(2);
  await expect(page.getByRole('heading',{name:'Delivery Board',exact:true})).toBeVisible();
+});
+test('paid handoff follows the ticket policy and invalidates consent when it changes', async ({page}) => {
+ const item={id:'ready-item',state:'approved',revision:1,approved_revision:1,readiness:{ready:true},plan_approval_mode:'auto_when_clear',draft:{title:'Ready for clear plan'}};
+ await open(page,{runs:[],items:[item],planMode:'manual'});
+ await page.getByRole('button',{name:/Ready for clear plan/}).click();
+ const start=page.getByRole('button',{name:'Start SDLC run',exact:true});
+ await page.getByLabel(/authorize paid planning and implementation/).check();
+ await expect(start).toBeEnabled();
+ item.plan_approval_mode='manual';
+ await expect(page.getByLabel(/Implementation requires human plan approval/)).not.toBeChecked();
+ await expect(start).toBeDisabled();
+ await page.getByLabel(/Implementation requires human plan approval/).check();
+ const request=page.waitForRequest(r=>r.url().endsWith('/handoff'));
+ await start.click();
+ expect((await request).postDataJSON()).toEqual({approved_revision:1,expected_plan_approval_mode:'manual'});
 });
 test('pending epics surface on delivery board with Backlog guidance and Open in Epics navigation',async({page})=>{
  const pendingEpic={id:'e-pending',title:'Search tasks fast',state:'ready_for_approval',revision:2,repository:'team/service',ticket_count:2,question_count:1};

@@ -320,7 +320,8 @@ test('inline PR summary displays verification count, test total, and SHAs cleanl
     candidate: 'abcdef1234567890abcdef1234567890abcdef12', base: '1234567890abcdef1234567890abcdef12345678',
     repository: 'team/service',
     pr: { number: 14, url: 'https://github.com/team/service/pull/14', candidate: 'abcdef1234567890abcdef1234567890abcdef12' },
-    pr_lifecycle: { state: 'pr_open_clean', head: 'abcdef1234567890', base: '1234567890abcdef' },
+    pr_lifecycle: { state: 'pr_open_clean', head: '123abab4567890', base: '1234567890abcdef' },
+    local_verification: {candidate: 'abcdef1234567890abcdef1234567890abcdef12', verified: false, passed_checks: 4, required_checks: 5, tests: 24, advisories: 1},
     merge_policy: { mode: 'manual', revision: 1 },
     evidence: [
       { kind: 'unit_tests', status: 'passed', tests: 18, summary: '18 passed', candidate: 'abcdef1' },
@@ -342,9 +343,9 @@ test('inline PR summary displays verification count, test total, and SHAs cleanl
   const summary = page.getByRole('region', { name: 'Pull request summary' });
   await expect(summary).toBeVisible();
   await expect(summary).toContainText('PR #14 · Open & clean');
-  await expect(summary).toContainText('4/4 checks passed');
-  await expect(summary).toContainText('24 tests executed · 1 advisories');
+  await expect(summary).toContainText('4/5 required checks passed');
+  await expect(summary).toContainText('24 tests executed · 1 advisory');
   await expect(summary).toContainText('Manual merge');
-  await expect(summary).toContainText('abcdef1');
+  await expect(summary).toContainText('Candidate abcdef1 · PR head differs · Verification incomplete');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });

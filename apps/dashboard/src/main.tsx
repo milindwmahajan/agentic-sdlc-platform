@@ -1,7 +1,7 @@
 import {ExternalTicket,externalKey} from './ExternalTicket';
 import {GettingStarted} from './GettingStarted';
 import {CommandPalette} from './CommandPalette';
-import {PRSummary} from './PRSummary';
+import {PRSummary, type LocalVerification} from './PRSummary';
 import {Disclosure} from './Disclosure';
 import {ProductOwner} from './ProductOwner';
 import {Epics} from './Epics';
@@ -37,6 +37,7 @@ type Evidence = {
   criteria?: string[];
 };
 type Run = {
+  local_verification?: LocalVerification;
   mode?: "simulation" | "live";
   repository?: string;
   pr_lifecycle?: PRStatus;

@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from psycopg.types.json import Jsonb
 
 from ..domain import new_state
@@ -14,8 +16,39 @@ def migrate(conn):
     conn.execute("INSERT INTO schema_versions VALUES (8) ON CONFLICT DO NOTHING")
 
 
+def _checked_at(value):
+    try:
+        timestamp = datetime.fromisoformat(value.get("checked_at", ""))
+    except (TypeError, ValueError):
+        return None
+    return timestamp if timestamp.tzinfo else None
+
+
 def observe(run_id, value):
     with connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))", (run_id,))
+        row = conn.execute("SELECT payload FROM pr_observations WHERE run_id=%s", (run_id,)).fetchone()
+        previous = row[0] if row else {}
+        check_time, previous_check_time = _checked_at(value), _checked_at(previous)
+        if check_time and previous_check_time and check_time < previous_check_time:
+            return previous
+        history = list(previous.get("blocker_history", []))
+        prior_state = previous.get("last_observed_state") or previous.get("state")
+        previous_start = previous.get("state_since") or previous.get("checked_at")
+        blocked = {"pr_conflicted", "pr_closed_unmerged", "pr_behind_base"}
+        if not history and prior_state in blocked and previous_start:
+            history.append({"state": prior_state, "at": previous_start})
+        value = dict(value)
+        state = value.get("state")
+        if state and value.get("checked_at") and not value.get("error"):
+            started = previous_start if prior_state == state and previous_start else value["checked_at"]
+            value.update(state_since=started, last_observed_state=state)
+            if state in blocked and prior_state != state:
+                history.append({"state": state, "at": started})
+        elif prior_state and previous_start:
+            value.update(state_since=previous_start, last_observed_state=prior_state)
+        if history:
+            value["blocker_history"] = history
         conn.execute(
             """INSERT INTO pr_observations VALUES (%s,%s,now()) ON CONFLICT(run_id)
             DO UPDATE SET payload=excluded.payload,updated_at=now()""",
@@ -43,7 +76,9 @@ def overlay(state):
             result["state"] = row[0]["state"]
     if recovery:
         result["recovery_run_id"] = recovery[0]
-    return result
+    from ..live.policy import with_pr_verification
+
+    return with_pr_verification(result)
 
 
 def enqueue(parent, observation, request, run_id, *, backlog_item_id=None):

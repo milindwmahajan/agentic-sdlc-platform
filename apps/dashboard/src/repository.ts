@@ -19,3 +19,11 @@ export function selectRepository(slug:string) {
   localStorage.setItem('sdlc.repository',slug);
   window.location.reload();
 }
+
+export type PlanApprovalMode = 'manual' | 'auto_when_clear';
+
+export function paidHandoffText(mode: PlanApprovalMode): string {
+  return mode === 'auto_when_clear'
+    ? 'I authorize paid planning and implementation. Clear plans (0 blocking questions) auto-approve. Merge requires human approval.'
+    : 'I authorize paid planning for this approved ticket. Implementation requires human plan approval.';
+}
