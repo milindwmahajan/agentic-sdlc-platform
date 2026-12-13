@@ -1,8 +1,8 @@
 import asyncio
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..backlog import store as backlog
@@ -41,8 +41,8 @@ async def listing():
 
 
 @router.post("", status_code=201)
-async def create(goal: Goal):
-    return await safe(store.create, goal.model_dump(), repository())
+async def create(goal: Goal, idempotency_key: Annotated[UUID | None, Header()] = None):
+    return await safe(store.create, goal.model_dump(), repository(), idempotency_key)
 
 
 @router.post("/{key}/commands")

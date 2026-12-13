@@ -1,6 +1,6 @@
 """Revision-bound epic proposals, pre-mortem approval, and atomic ticket creation."""
 
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from psycopg.types.json import Jsonb
 
@@ -67,10 +67,20 @@ def listing(repository):
         return values
 
 
-def create(goal, repository):
+def create(goal, repository, request_id=None):
     with connection() as c:
+        key = str(uuid4())
+        if request_id:
+            backlog.locked(c)
+            key = str(uuid5(NAMESPACE_URL, f"sdlc:epic:{repository}:{request_id}"))
+            row = c.execute("SELECT payload FROM epics WHERE id=%s", (key,)).fetchone()
+            if row:
+                saved = row[0]
+                if saved["repository"] != repository or saved["goal"] != Goal(**goal).model_dump():
+                    raise backlog.Conflict("This save key belongs to a different goal. Reload your epic.")
+                return saved
         e = {
-            "id": str(uuid4()),
+            "id": key,
             "repository": repository,
             "goal": Goal(**goal).model_dump(),
             "proposal": Proposal().model_dump(),
