@@ -5,5 +5,6 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project --no-cache
 COPY harness.py normalize.py /opt/
 ENV PATH="/opt/deps/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+LABEL sdlc.repair-focus="1"
 USER 10001:10001
 ENTRYPOINT ["python", "/opt/harness.py"]

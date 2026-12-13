@@ -122,6 +122,11 @@ def suite(name, target):
 
 results = []
 try:
+    if len(sys.argv) == 2 and sys.argv[1] in {"unit_tests", "regression_tests"}:
+        name = sys.argv[1]
+        result = suite(name, "tests" if name == "unit_tests" else "/regression")
+        print(json.dumps([result]), flush=True)
+        raise SystemExit(0 if result["status"] == "passed" else 1)
     code, lint = command(["ruff", "check", *lint_targets])
     fmtcode, fmt = command(["ruff", "format", "--check", *lint_targets])
     results.append(

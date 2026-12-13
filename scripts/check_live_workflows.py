@@ -76,7 +76,8 @@ async def implement(context: dict):
     await asyncio.sleep(0.5)
     if context["requirement"] == "invalid implementation":
         return {"error": "Invalid implementation", "usage": {"role": "implementer"}}
-    return {"files": {}, "usage": {"role": "implementer"}}
+    files = {"src/app.py": "initial"} if context["requirement"] == "stalled lint repair" else {}
+    return {"files": files, "usage": {"role": "implementer"}}
 
 
 @activity.defn(name="live_preflight")
@@ -95,15 +96,22 @@ async def preflight(request):
             "files": request["files"],
             "issues": [{"code": "F841", "path": "tests/test_acceptance.py", "line": 1}],
         }
+    if requirement == "stalled lint repair":
+        return {
+            "files": request["files"],
+            "issues": [{"code": "F821", "path": "src/app.py", "line": 1, "column": 1}],
+        }
     return {"files": request["files"], "issues": [{"code": "invalid-syntax", "line": 153}] if bad else []}
 
 
 @activity.defn(name="live_repair")
 async def repair(request):
     CALLS.append((request["context"]["requirement"], "repair"))
-    if request["context"]["requirement"] == "acceptance repair":
+    requirement = request["context"]["requirement"]
+    if requirement == "acceptance repair":
         assert request["protected_tests"] == ["tests/test_acceptance.py"]
-    return {"files": {**request["files"], "fixed": "yes"}, "usage": {"role": "implementer"}}
+    files = request["files"] if requirement == "stalled test repair" else {**request["files"], "fixed": "yes"}
+    return {"files": files, "usage": {"role": "implementer"}}
 
 
 @activity.defn(name="live_test_repair")
@@ -132,17 +140,26 @@ async def seal(request: dict):
 
 @activity.defn(name="live_tests")
 async def tests(request: dict):
+    requirement = request["context"]["requirement"]
+    focus = request.get("repair_focus")
+    CALLS.append((requirement, focus or "full_tests"))
     bad = (
-        request["context"]["requirement"] == "acceptance repair"
+        requirement == "acceptance repair"
         and "tests/test_acceptance.py" in request["files"]
         and not request["files"].get("fixed")
     )
-    return {
-        "evidence": [
-            {"kind": k, "status": "failed" if bad else "passed", "tests": 4, "candidate": CANDIDATE}
-            for k in ("unit_tests", "regression_tests", "lint")
-        ]
-    }
+    test_failure = requirement in {"stalled test repair", "progressing test repair"} and not request[
+        "files"
+    ].get("fixed")
+    kinds = (focus,) if focus else ("unit_tests", "regression_tests", "lint")
+    results = []
+    for kind in kinds:
+        failed = bad or (test_failure and kind == "unit_tests")
+        item = {"kind": kind, "status": "failed" if failed else "passed", "tests": 4, "candidate": CANDIDATE}
+        if failed and kind == "unit_tests":
+            item["summary"] = "FAILED tests/test_api.py::test_get - status mismatch"
+        results.append(item)
+    return {"evidence": results, "focused": bool(focus)}
 
 
 @activity.defn(name="live_review")
@@ -428,6 +445,30 @@ async def main():
             assert ("unrepairable", "publish") not in CALLS
             print(
                 "PASS early repair rechecks before tester; three repairs exhaust v2 repair allowance",
+                flush=True,
+            )
+
+            for requirement in ("stalled lint repair", "stalled test repair", "progressing test repair"):
+                handle, snapshot = await start(env.client, requirement)
+                await act(handle, snapshot)
+                final = await handle.result()
+                stages = [stage for req, stage in CALLS if req == requirement]
+                assert stages.count("repair") == 1
+                if requirement == "progressing test repair":
+                    assert final["state"] == "pr_opened" and final["spent"] == 6
+                    focused = stages.index("unit_tests")
+                    assert stages[focused + 1] == "full_tests"
+                    assert stages[-2:] == ["full_tests", "publish"]
+                else:
+                    assert final["state"] == "needs_attention" and final["spent"] == 3 and final["pr"] is None
+                    assert "unchanged inputs" in final["events"][-1]["message"]
+                    assert final["verification_failures"]
+                    assert "publish" not in stages
+                    if requirement == "stalled test repair":
+                        assert stages.count("full_tests") == 1
+                        assert stages[-1] == "unit_tests"
+            print(
+                "PASS repeated lint and test failures stop after one repair; a passing focused check reruns all checks",
                 flush=True,
             )
 
