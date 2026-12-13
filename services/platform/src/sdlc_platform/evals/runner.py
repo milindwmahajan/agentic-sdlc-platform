@@ -11,8 +11,8 @@ from typing import Any, Literal
 
 from ..epics.models import Proposal
 from ..live import prompts
-from ..live.models import Model, configuration, eval_benchmark_context
-from ..live.policy import Changes, GateError, Plan, RepairChanges, Review
+from ..live.models import InvalidProviderOutput, Model, configuration, eval_benchmark_context
+from ..live.policy import Changes, GateError, ImplementationChanges, Plan, RepairChanges, Review
 from ..live.url_policy import validate_endpoint_url
 from ..stacks import PYTHON, get_adapter
 from .evaluators import SUITE_EVALUATORS, eval_defect_recall
@@ -98,7 +98,7 @@ def _build_prompt_and_context(
             "stack_guidance": get_adapter(stack).guidance_summary,
             "workspace_root": inputs.get("workspace_root", ""),
             "allowed_paths": inputs.get("allowed_paths", []),
-            "output_schema": Changes.model_json_schema(),
+            "output_schema": ImplementationChanges.model_json_schema(),
         }
         return "implementer", spec.instructions, context
 
@@ -387,6 +387,13 @@ def _summarize_case_scores(
     }
 
 
+def _trial_completion(model, role, instructions, context):
+    try:
+        return model.complete(role, instructions, context)
+    except InvalidProviderOutput as exc:
+        return {"_error": type(exc).__name__}, exc.record
+
+
 def _record_usage(raw_usage: dict[str, Any], tokens: list[int]) -> tuple[int, int]:
     usage = raw_usage.get("usage") or {}
     tot = usage.get("total_tokens")
@@ -483,7 +490,7 @@ def run_suite(
                 for _ in range(trials):
                     started = time.monotonic()
                     try:
-                        outputs, raw_usage = runner_model.complete(role, instructions, context)
+                        outputs, raw_usage = _trial_completion(runner_model, role, instructions, context)
                         in_t, out_t = _record_usage(raw_usage, tokens)
                         input_tokens += in_t
                         output_tokens += out_t
@@ -551,7 +558,7 @@ def run_suite(
         started = time.monotonic()
         try:
             with eval_benchmark_context():
-                data, raw_usage = runner_model.complete(role, instructions, context)
+                data, raw_usage = _trial_completion(runner_model, role, instructions, context)
             latencies.append((time.monotonic() - started) * 1000)
             in_t, out_t = _record_usage(raw_usage, tokens)
             input_tokens += in_t

@@ -178,22 +178,7 @@ class OpenAIProvider:
             output_tokens=response.get("usage", {}).get("completion_tokens"),
             total_tokens=response.get("usage", {}).get("total_tokens"),
         )
-        choice = response["choices"][0]
-        if choice["finish_reason"] != "stop" or choice["message"].get("refusal"):
-            raise GateError("Model response incomplete or refused; refusing partial output")
-        raw = response.get("usage", {})
-        usage = {
-            "input_tokens": raw.get("prompt_tokens"),
-            "output_tokens": raw.get("completion_tokens"),
-            "total_tokens": raw.get("total_tokens"),
-            "provider_usage": raw,
-        }
-        return ModelResponse(
-            json_object(choice["message"]["content"]),
-            response.get("model", request.model),
-            response.get("id"),
-            usage,
-        )
+        return _chat_response(response, request.model, compatible=False)
 
     def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
         url = "https://api.openai.com/v1/models/" + quote(model, safe="")
@@ -210,12 +195,44 @@ class OpenAIProvider:
         )
 
 
-class InvalidAnthropicOutput(GateError):
+class InvalidProviderOutput(GateError):
     """Keep billing metadata even when a completed response cannot be used."""
 
     def __init__(self, message, result):
         super().__init__(message)
         self.result = result
+        self.record: dict = {}
+
+
+def _json_response(text, metadata: ModelResponse) -> ModelResponse:
+    try:
+        if not isinstance(text, str):
+            raise TypeError
+        data = json_object(text)
+    except (ValueError, TypeError):
+        raise InvalidProviderOutput("Expected a JSON object from the model", metadata) from None
+    return ModelResponse(data, metadata.model, metadata.response_id, metadata.usage)
+
+
+def _chat_response(response: dict, model: str, *, compatible: bool) -> ModelResponse:
+    raw = response.get("usage", {})
+    metadata = ModelResponse(
+        {},
+        response.get("model", model),
+        response.get("id"),
+        {
+            "input_tokens": raw.get("prompt_tokens"),
+            "output_tokens": raw.get("completion_tokens"),
+            "total_tokens": raw.get("total_tokens"),
+            "provider_usage": raw,
+        },
+    )
+    choice = (response.get("choices") or [{}])[0]
+    message = choice.get("message") or {}
+    reason = choice.get("finish_reason")
+    if message.get("refusal") or not (reason == "stop" or (compatible and reason is None)):
+        raise InvalidProviderOutput("Model response incomplete or refused; refusing partial output", metadata)
+    return _json_response(message.get("content"), metadata)
 
 
 def _unique_fields(pairs):
@@ -259,19 +276,19 @@ class AnthropicProvider:
         }
         result = ModelResponse({}, response.get("model", request.model), response.get("id"), usage)
         if response.get("stop_reason") != "end_turn":
-            raise InvalidAnthropicOutput(
+            raise InvalidProviderOutput(
                 "Model response incomplete or refused; refusing partial output", result
             )
         blocks = response.get("content")
         if not isinstance(blocks, list) or not blocks:
-            raise InvalidAnthropicOutput("Unexpected Anthropic content", result)
+            raise InvalidProviderOutput("Unexpected Anthropic content", result)
         parts = []
         for block in blocks:
             kind = block.get("type") if isinstance(block, dict) else None
             if kind in ("thinking", "redacted_thinking"):
                 continue
             if kind != "text" or not isinstance(block.get("text"), str):
-                raise InvalidAnthropicOutput("Unexpected Anthropic content", result)
+                raise InvalidProviderOutput("Unexpected Anthropic content", result)
             parts.append(block["text"])
         try:
             # Never extract a favorable subset from prose or conflicting verdicts.
@@ -279,7 +296,7 @@ class AnthropicProvider:
             if not isinstance(value, dict):
                 raise TypeError
         except (ValueError, TypeError):
-            raise InvalidAnthropicOutput("Expected one Anthropic JSON object", result) from None
+            raise InvalidProviderOutput("Expected one Anthropic JSON object", result) from None
         return ModelResponse(value, result.model, result.response_id, usage)
 
     def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
@@ -330,27 +347,27 @@ class GeminiProvider:
             output_tokens=raw.get("candidatesTokenCount"),
             total_tokens=raw.get("totalTokenCount"),
         )
-        candidates = response.get("candidates") or []
-        if not candidates or candidates[0].get("finishReason") != "STOP":
-            raise GateError("Model response incomplete or refused; refusing partial output")
-        parts = candidates[0].get("content", {}).get("parts") or []
-        text = "".join(
-            part.get("text", "") for part in parts if isinstance(part, dict) and not part.get("thought")
-        )
-        if not text:
-            raise GateError("Unexpected Gemini content; only JSON text is accepted")
         usage = {
             "input_tokens": raw.get("promptTokenCount"),
             "output_tokens": raw.get("candidatesTokenCount"),
             "total_tokens": raw.get("totalTokenCount"),
             "provider_usage": raw,
         }
-        return ModelResponse(
-            json_object(text),
-            response.get("modelVersion", request.model),
-            response.get("responseId"),
-            usage,
+        rejected = ModelResponse(
+            {}, response.get("modelVersion", request.model), response.get("responseId"), usage
         )
+        candidates = response.get("candidates") or []
+        if not candidates or candidates[0].get("finishReason") != "STOP":
+            raise InvalidProviderOutput(
+                "Model response incomplete or refused; refusing partial output", rejected
+            )
+        parts = candidates[0].get("content", {}).get("parts") or []
+        text = "".join(
+            part.get("text", "") for part in parts if isinstance(part, dict) and not part.get("thought")
+        )
+        if not text:
+            raise InvalidProviderOutput("Unexpected Gemini content; only JSON text is accepted", rejected)
+        return _json_response(text, rejected)
 
     def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
         url = "https://generativelanguage.googleapis.com/v1beta/models/" + quote(model, safe="")
@@ -401,22 +418,7 @@ class OpenAICompatibleProvider:
             output_tokens=response.get("usage", {}).get("completion_tokens"),
             total_tokens=response.get("usage", {}).get("total_tokens"),
         )
-        choice = response["choices"][0]
-        if choice.get("finish_reason") not in {"stop", None} or choice.get("message", {}).get("refusal"):
-            raise GateError("Model response incomplete or refused; refusing partial output")
-        raw = response.get("usage", {})
-        usage = {
-            "input_tokens": raw.get("prompt_tokens"),
-            "output_tokens": raw.get("completion_tokens"),
-            "total_tokens": raw.get("total_tokens"),
-            "provider_usage": raw,
-        }
-        return ModelResponse(
-            json_object(choice["message"]["content"]),
-            response.get("model", request.model),
-            response.get("id"),
-            usage,
-        )
+        return _chat_response(response, request.model, compatible=True)
 
     @pin_endpoint_requests
     def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
@@ -551,7 +553,7 @@ def configuration() -> dict:
         "max_calls": p["max_calls"],
         "max_repairs": p["max_repairs"],
         "max_context_bytes": p["max_context_bytes"],
-        "prompt_version": "python-v27-epic-contracts",
+        "prompt_version": "python-v28-compact-changes",
     }
 
 
@@ -581,6 +583,37 @@ def credential(provider: str, slot: str | None = None, auth_required: bool = Tru
     return key
 
 
+def _compact_baseline(body: dict) -> dict:
+    """Keep the full candidate. Encode only recoverable originals as reverse line edits."""
+    from difflib import SequenceMatcher
+
+    baseline = dict(body["baseline_source"])
+    edits = {}
+    for path, original in list(baseline.items()):
+        current = body["source"].get(path)
+        if current is None or len(original) < 512:
+            continue
+        after, before = current.splitlines(True), original.splitlines(True)
+        if max(len(after), len(before)) > 10000:
+            continue
+        spans = [
+            [start, end, "".join(before[left:right])]
+            for kind, start, end, left, right in SequenceMatcher(None, after, before).get_opcodes()
+            if kind != "equal"
+        ]
+        if len(json.dumps(spans, ensure_ascii=False).encode()) < len(
+            json.dumps(original, ensure_ascii=False).encode()
+        ):
+            edits[path] = spans
+            del baseline[path]
+    return {
+        **body,
+        "baseline_source": baseline,
+        "baseline_reverse_edits": edits,
+        "baseline_reconstruction": "For each path in baseline_reverse_edits, start with source[path].splitlines(keepends=True). Apply [start,end,old_text] in reverse order, replacing zero-based lines [start,end) with old_text. Join without separators to recover the original.",
+    }
+
+
 def model_payload(context: dict, limit: int) -> str:
     """Fit ranked retrieval to the byte limit on the actual serialized user message."""
     body = {k: v for k, v in context.items() if k != "_model_config"}
@@ -597,6 +630,13 @@ def model_payload(context: dict, limit: int) -> str:
     payload = serialize()
     if len(payload.encode()) <= limit:
         return payload
+    if body.get("baseline_source") and body.get("source"):
+        compact = _compact_baseline(body)
+        candidate = json.dumps(compact, ensure_ascii=False)
+        if len(candidate.encode()) < len(payload.encode()):
+            body = compact
+            if len(candidate.encode()) <= limit:
+                return candidate
     # Advisory context must never crowd out the current ticket or mandatory source.
     for field in ("contract_review_hints", "approved_epic_snapshot"):
         if field in body:
@@ -610,6 +650,8 @@ def model_payload(context: dict, limit: int) -> str:
     # Hits are ranked best first. Remove whole optional files from the tail.
     # Keep the full candidate, original changed files, policy and commit identity.
     for path in reversed(optional):
+        if path in body.get("baseline_reverse_edits", {}):
+            continue
         del body["source"][path]
         retrieval["matches"] = [hit for hit in retrieval["matches"] if hit["path"] != path]
         payload = serialize()
@@ -679,6 +721,7 @@ class Model:
                 prompt_version=config.get("prompt_version"),
                 reasoning_effort=selected.get("reasoning_effort"),
             ) as span:
+                rejection = None
                 try:
                     result = PROVIDERS[selected["provider"]].generate(
                         ModelRequest(
@@ -694,16 +737,15 @@ class Model:
                         ),
                         key,
                     )
-                except InvalidAnthropicOutput as exc:
-                    if role not in ("code_review", "security_review"):
-                        raise
+                except InvalidProviderOutput as exc:
+                    rejection = exc
                     # Empty data fails Review validation and records inconclusive evidence.
                     result = exc.result
                     span.set_error(str(exc))
-                    diagnostics.emit("review_response_rejected", role=role, reason=str(exc))
+                    diagnostics.emit("model_response_rejected", role=role, reason=str(exc))
                 span.record_response(result.data, result.usage, result.response_id, result.model)
             diagnostics.emit("model_completed", role=role, duration_ms=diagnostics.elapsed(started))
-            return result.data, {
+            record = {
                 "role": role,
                 "provider": selected["provider"],
                 "model": result.model,
@@ -713,6 +755,10 @@ class Model:
                 "usage": result.usage,
                 "prompt_version": config["prompt_version"],
             }
+            if rejection and role not in ("code_review", "security_review"):
+                rejection.record = record
+                raise rejection
+            return result.data, record
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             diagnostics.failure(exc)
             diagnostics.emit("model_failed", role=role, duration_ms=diagnostics.elapsed(started))
