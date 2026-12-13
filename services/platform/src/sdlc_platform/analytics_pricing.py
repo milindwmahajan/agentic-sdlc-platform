@@ -81,3 +81,13 @@ def estimate_call(record):
         + long_writes * base * long_multiplier
         + outputs * output
     ) / 1_000_000
+
+
+def run_cost(run):
+    """Return a complete run estimate or None when any call is unaccounted for."""
+    usage = run.get("model_usage") or []
+    expected = run.get("spent", 0) + run.get("discussion_spent", 0)
+    if not usage or run.get("reserved") or len(usage) < expected:
+        return None
+    prices = [estimate_call(record) for record in usage]
+    return None if None in prices else sum(prices)

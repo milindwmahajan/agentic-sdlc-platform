@@ -19,7 +19,18 @@ const lines=(value:string)=>value ? value.split('\n') : [];
 const nonblank=(value:string)=>lines(value).filter(line=>line.trim());
 const draft=():Draft=>({title:'',requirement:'',acceptance_criteria:[],out_of_scope:'',constraints:'',dependencies:'',questions:[],blocked_by:[]});
 async function api(path:string,body?:unknown){const r=await fetch('/v1/epics'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-SDLC-Client':'local-demo'}:{},body:body?JSON.stringify(body):undefined});const v=await r.json();if(!r.ok)throw Error(typeof v.detail==='string'?v.detail:JSON.stringify(v.detail));return v;}
-type DeliveryRun = {id:string; state:string; estimated_cost_usd?:number|null; pr?:{number:number}|null};
+type AttemptCosts = {attempts:number; priced:number; estimated_usd:number};
+
+function costLabel(cost:AttemptCosts) {
+ const attempts=cost.attempts===1?'1 attempt':cost.attempts+' attempts';
+ if(!cost.priced)return attempts+' · Pricing unavailable';
+ const amount='$'+cost.estimated_usd.toFixed(4);
+ return cost.priced===cost.attempts
+  ? attempts+' · Estimated '+amount
+  : attempts+' · Partial estimate '+amount+' ('+cost.priced+' priced)';
+}
+
+type DeliveryRun = {id:string; state:string; pr?:{number:number}|null};
 
 export function Epics({active,runs,onBacklog,onOpenRun,initialEpicId}:{active:boolean;runs:DeliveryRun[];onBacklog:(id:string)=>void;onOpenRun:(id:string)=>void;initialEpicId?:string|null}){
  const [data,setData]=useState<any>({epics:[],queue:[]}),[item,setItem]=useState<any>(null),[goal,setGoal]=useState<Goal>(emptyGoal),[proposal,setProposal]=useState<Proposal>(emptyProposal);
@@ -129,7 +140,15 @@ export function Epics({active,runs,onBacklog,onOpenRun,initialEpicId}:{active:bo
  if(!active)return null;
  const deliveries=data.queue.filter((q:any)=>item?.items?.includes(q.id));
  const linkedRuns=deliveries.map((q:any)=>runs.find(run=>run.id===q.run_id));
- const costs=linkedRuns.map((run:DeliveryRun|undefined)=>run?.estimated_cost_usd);
+ const costs:Record<string,AttemptCosts>=data.delivery_costs??{};
+ const total:AttemptCosts={attempts:0,priced:0,estimated_usd:0};
+ for(const id of item?.items??[]){
+  const cost=costs[id];
+  if(!cost)continue;
+  total.attempts+=cost.attempts;
+  total.priced+=cost.priced;
+  total.estimated_usd+=cost.estimated_usd;
+ }
  const validGoal=goal.title.trim().length>=3&&goal.outcome.trim().length>=10&&goal.success_criteria.some(c=>c.trim());
  const plannerPreview=<p className="helper">Repository <strong>{selectedRepository()}</strong> · Planner {planner||'see Model configuration'} · One call per request. Token usage determines the cost.</p>;
  return <div className="epic-workspace">
@@ -153,11 +172,14 @@ export function Epics({active,runs,onBacklog,onOpenRun,initialEpicId}:{active:bo
    return <div className="actions" key={q.id}>
     <button onClick={()=>onBacklog(q.id)}>{q.title}</button>
     <span>{(run?.state??q.status).replaceAll('_',' ').replace(/^pr /,'PR ')}</span>
-    {run?.estimated_cost_usd!=null&&<span>Estimated ${run.estimated_cost_usd.toFixed(4)}</span>}
+    {costs[q.id]&&<span>{costLabel(costs[q.id])}</span>}
     {q.run_id&&<button onClick={()=>onOpenRun(q.run_id)}>{run?.pr?'View run and PR #'+run.pr.number:'View run evidence'}</button>}
    </div>;
   })}
-  {costs.length===item.items.length&&costs.every((cost:unknown)=>typeof cost==='number')&&<p>Estimated cost of linked runs ${costs.reduce((total:number,cost:number)=>total+cost,0).toFixed(4)}</p>}
+  {total.attempts>0&&<div className="helper" aria-label="Delivery cost summary">
+   <strong>Live delivery · {costLabel(total)}</strong>
+   <p>Includes linked attempts across ticket revisions, including failed runs and retries. Epic planning is excluded.</p>
+  </div>}
   <button onClick={()=>setTab('queue')}>Open execution queue</button>
  </section>}
  <fieldset disabled={busy||frozen} className="epic-fields">

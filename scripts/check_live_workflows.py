@@ -74,6 +74,12 @@ async def implement(context: dict):
     if context["requirement"] == "changed requirement":
         raise ApplicationError("Ticket changed", non_retryable=True)
     await asyncio.sleep(0.5)
+    if context["requirement"] == "schema correction" and "implementation_correction" not in context:
+        return {
+            "error": "Invalid implementation",
+            "schema_feedback": "files (missing)",
+            "usage": {"role": "implementer"},
+        }
     if context["requirement"] == "invalid implementation":
         return {"error": "Invalid implementation", "usage": {"role": "implementer"}}
     files = {"src/app.py": "initial"} if context["requirement"] == "stalled lint repair" else {}
@@ -301,6 +307,14 @@ async def main():
                 assert final["state"] == "needs_attention" and final["pr"] is None
                 assert (requirement, "publish") not in CALLS
             print("PASS review failure and stale ticket prevent publication", flush=True)
+
+            corrected, snapshot = await start(env.client, "schema correction")
+            await act(corrected, snapshot)
+            final = await corrected.result()
+            assert final["state"] == "pr_opened" and final["spent"] == 6 and final["reserved"] == 0
+            assert CALLS.count(("schema correction", "implement")) == 2
+            assert len(final["model_usage"]) == 6
+            print("PASS one schema correction charged with full verification", flush=True)
 
             failed_impl, snapshot = await start(env.client, "invalid implementation")
             await act(failed_impl, snapshot)

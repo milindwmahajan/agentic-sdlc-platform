@@ -38,6 +38,7 @@ type Evidence = {
 };
 type Run = {
   estimated_cost_usd?: number | null;
+  stop_reason?: {code:string;label:string};
   local_verification?: LocalVerification;
   mode?: "simulation" | "live";
   repository?: string;
@@ -89,6 +90,20 @@ type Run = {
   }[];
   workflow_status?: string;
 };
+const recoveryAdvice:Record<string,string> = {
+  implementation_schema: "Check the field errors in the timeline and the implementation model’s structured output support before retrying.",
+  missing_unit_tests: "Review the required unit tests and permitted test paths before starting a new implementation.",
+  implementation_policy: "Check the rejected file or operation against the repository’s approved scope.",
+  model_schema_or_policy: "Inspect the model response error and the approved file scope before retrying.",
+  disk_space: "Free disk space and check System health before retrying.",
+  provider_transport_error: "Check provider availability and reconcile any unconfirmed usage before another paid run.",
+  sandbox_test_failure: "Review the failing tests and the last repair in the timeline before retrying.",
+  lint_failure: "Inspect the reported file and lint rule under Verification failures.",
+  code_review_block: "Review the findings under Verification evidence and address them in the next plan.",
+  security_review_block: "Resolve security findings in Verification evidence before attempting publication.",
+  policy_or_resource_gate: "Check the repository preflight and execution limits before starting another run.",
+};
+
 function stoppedReason(run: Run): string {
   const failures = run.verification_failures ?? [];
   if (run.state === "needs_attention" && failures.length) {
@@ -838,6 +853,11 @@ function App() {
                   {["cancelled", "expired", "needs_attention"].includes(run.state) ? <p className="journey-paused">{stoppedReason(run)}</p> :
                   <ol className="stages" aria-label="Workflow progress">{stages.map((name, i) => <li key={name} className={i < stage || journeyComplete ? "done" : i === stage ? "current" : ""} aria-current={i === stage && !journeyComplete ? "step" : undefined}><span>{i < stage || journeyComplete ? "✓" : String(i + 1).padStart(2, "0")}</span><strong>{name}</strong></li>)}</ol>}
                 </div>
+                {run.state==="needs_attention" && run.stop_reason && recoveryAdvice[run.stop_reason.code] &&
+                  <div className="notice next-action">
+                    <strong>{run.stop_reason.label}</strong>
+                    <span>{recoveryAdvice[run.stop_reason.code]}</span>
+                  </div>}
                 {run.state === "awaiting_plan_approval" && <div className="notice next-action"><strong>YOUR NEXT STEP</strong><span>{run.questions?.length ? "Answer the planner’s questions to unblock the plan." : "Review the plan, ask questions, then approve when ready."} <a href="#plan-review">Go to plan review ↓</a></span></div>}
                 <div className="panel">
                   <div className="section-title">
@@ -1026,7 +1046,7 @@ function App() {
                     )}
                   </div>
                 )}
-                {isLive && !!run.verification_failures?.length && <div className="panel"><h2>Verification failures</h2><p>Review the failed checks and the latest repair in Run timeline before starting a paid retry.</p><p>Pre-publication checks. Repeated failures on unchanged inputs can stop repair early.</p><ul>{run.verification_failures.map((failure, i) => <li key={i}>{failure.code ? `${failure.path}:${failure.line} · ${failure.code}` : failure.kind}<pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{failure.summary}</pre></li>)}</ul></div>}
+                {isLive && !!run.verification_failures?.length && <div className="panel"><h2>Verification failures</h2><p>Pre-publication checks. Repeated failures on unchanged inputs can stop repair early.</p><ul>{run.verification_failures.map((failure, i) => <li key={i}>{failure.code ? `${failure.path}:${failure.line} · ${failure.code}` : failure.kind}<pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{failure.summary}</pre></li>)}</ul></div>}
                 {isLive && !!run.model_usage?.length && <div className="panel"><h2>Model usage</h2><p>Reported tokens per completed call. Failed calls may incur usage not reported here.</p><ul>{run.model_usage.map((u, i) => <li key={i}>{label(u.role)} · {u.provider || "model provider"} / {u.model} · {u.usage.total_tokens ?? "unknown"} tokens</li>)}</ul></div>}
                 <div className="panel">
                   <div className="section-title">
