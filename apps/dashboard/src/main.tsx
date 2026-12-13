@@ -13,7 +13,7 @@ import {Icon} from "./Icon";
 import {Select} from "./Select";
 import {SystemHealth} from "./SystemHealth";
 import {Repositories} from "./Repositories";
-import {defaultRepository, planApprovalLabel, selectedRepository, selectRepository, type PlanApprovalMode} from "./repository";
+import {DiskBlocked, defaultRepository, planApprovalLabel, selectedRepository, selectRepository, type PlanApprovalMode} from "./repository";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
@@ -91,6 +91,11 @@ type Run = {
   workflow_status?: string;
 };
 const recoveryAdvice:Record<string,string> = {
+  verification_budget: "Narrow the ticket scope or check the repository call limit before starting a new run. Both reviews are mandatory.",
+  base_changed: "Start a new run from the latest base and review the updated plan before approving it.",
+  test_author_schema: "Check the test agent’s output format and model configuration before retrying.",
+  test_author_policy: "Review allowed test paths. The test agent must add new tests and preserve existing tests.",
+  repair_rejected: "Check the repair error in the timeline and the permitted file scope before retrying.",
   implementation_schema: "Check the field errors in the timeline and the implementation model’s structured output support before retrying.",
   missing_unit_tests: "Review the required unit tests and permitted test paths before starting a new implementation.",
   implementation_policy: "Check the rejected file or operation against the repository’s approved scope.",
@@ -106,7 +111,8 @@ const recoveryAdvice:Record<string,string> = {
 
 function stoppedReason(run: Run): string {
   const failures = run.verification_failures ?? [];
-  if (run.state === "needs_attention" && failures.length) {
+  if (run.state === "needs_attention" && failures.length &&
+      (!run.stop_reason || ["sandbox_test_failure", "lint_failure"].includes(run.stop_reason.code))) {
     const names = [...new Set(failures.flatMap(failure =>
       [...(failure.summary ?? "").matchAll(/^FAILED\s+[^\s]+::([^\s]+)/gm)].map(match => match[1])
     ))];
@@ -270,7 +276,7 @@ function App() {
     finally {setBusy(false);}
   }
   const [issueNumber, setIssueNumber] = useState("");
-  const [liveStatus, setLiveStatus] = useState<{ready:boolean;reason:string;planApprovalMode?:PlanApprovalMode}>({
+  const [liveStatus, setLiveStatus] = useState<{ready:boolean;reason:string;diskStatus?:string;executionLimit?:number;planApprovalMode?:PlanApprovalMode}>({
     ready: false, reason: "Checking live runner configuration…",
   });
   const usesRepositoryApproval = Boolean(issueNumber) || planApprovalMode === "repository_default";
@@ -334,6 +340,8 @@ function App() {
         const [list, , live] = await Promise.all([api("/runs"), api("/health"), api("/live/status").catch(() => ({ ready: false, reason: "Live runner unavailable" }))]);
         if (!stopped) setLiveStatus({
           ready: live.ready === true,
+          diskStatus: live.disk_status,
+          executionLimit: live.execution_limit,
           reason: live.reason || (live.ready ? "Live runner configured" : "Live execution is not configured"),
           planApprovalMode: live.plan_approval_mode === "auto_when_clear" || live.plan_approval_mode === "manual"
             ? live.plan_approval_mode : undefined,
@@ -527,6 +535,7 @@ function App() {
     }
   }
   return (
+    <DiskBlocked.Provider value={liveStatus.diskStatus === "blocked"}>
     <div className={"shell" + (sidebarOpen ? "" : " sidebar-collapsed")}>
       <aside id="app-sidebar" hidden={!sidebarOpen}>
         <a className="brand" href="/">
@@ -582,7 +591,7 @@ function App() {
           </button>
           <span className="location">Workspace <span className="breadcrumb">/</span> {workspaceTitle}</span>
           <Repositories mode="compact" onManage={()=>{setManageRepoSlug(selectedRepository());navigate("repositories");}} />
-          <button type="button" className="connection" title={`${liveStatus.reason} — Open System health`} onClick={()=>navigate("health")}><span className={"dot " + connectionColor} />{online ? (liveStatus.ready ? "Live runner ready" : "Services connected") : connectionLabel}</button>
+          <button type="button" className="connection" title={`${liveStatus.reason} — Open System health`} onClick={()=>navigate("health")}><span className={"dot " + connectionColor} />{online ? (liveStatus.diskStatus === "blocked" ? "Live runs blocked" : liveStatus.ready ? "Live runner ready" : "Services connected") : connectionLabel}</button>
           <button type="button" className="quick-start-trigger" aria-label="Quick start guide" onClick={openQuickStart}><Icon name="help" />Quick start</button>
           <button className="theme-toggle" aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"} onClick={()=>setTheme(theme === "light" ? "dark" : "light")}><Icon name={theme === "light" ? "moon" : "sun"} />{theme === "light" ? "Dark" : "Light"}</button>
         </div>
@@ -592,10 +601,16 @@ function App() {
             <h1>{workspaceTitle}</h1>
             <p>{workspaceSubtitle[workspace]}</p>
           </div>
-          <div className="actions">{workspace !== "runs" && <button onClick={()=>navigate("runs")}>Back to Runs</button>}{["runs","board","backlog","tickets","epics"].includes(workspace) && <><button className={workspace === "runs" && !simulationIsPrimary ? "primary" : undefined} onClick={openLiveForm}>+ Live pilot run</button><button className={workspace === "runs" && simulationIsPrimary ? "primary" : undefined} onClick={() => { if (showForm && createMode === "simulation") { setShowForm(false); } else { openSimulationForm(); } }}>
+          <div className="actions">{workspace !== "runs" && <button onClick={()=>navigate("runs")}>Back to Runs</button>}{["runs","board","backlog","tickets","epics"].includes(workspace) && <><button disabled={liveStatus.diskStatus === "blocked"} className={workspace === "runs" && !simulationIsPrimary ? "primary" : undefined} onClick={openLiveForm}>+ Live pilot run</button><button className={workspace === "runs" && simulationIsPrimary ? "primary" : undefined} onClick={() => { if (showForm && createMode === "simulation") { setShowForm(false); } else { openSimulationForm(); } }}>
             {showForm && createMode === "simulation" ? "Close form" : "+ Free simulation"}
           </button></>}</div>
         </header>
+        {online && ["blocked","warning"].includes(liveStatus.diskStatus ?? "") &&
+          <div className="notice next-action" role="status">
+            <strong>{liveStatus.diskStatus === "blocked" ? "Live runs blocked" : "Low disk space"}</strong>
+            <span>{liveStatus.diskStatus === "blocked" ? liveStatus.reason : "Less than 5 GiB free. Builds and paid calls stop below 2 GiB."}</span>
+            {workspace !== "health" && <button onClick={()=>navigate("health")}>Check disk space</button>}
+          </div>}
         {showGuide && (
           <GettingStarted
             liveReady={liveStatus.ready}
@@ -663,9 +678,9 @@ function App() {
           <form className="panel form" onSubmit={create}>
             <div className="section-title">
               <h2>{createMode === "live" ? "Start a live pilot requirement" : "Start a simulated requirement"}</h2>
-              <span>{createMode === "live" ? `${selectedRepository()} · up to 10 execution + 3 optional discussion calls` : "No credentials needed"}</span>
+              <span>{createMode === "live" ? `${selectedRepository()} · ${liveStatus.executionLimit ? "up to " + liveStatus.executionLimit + " execution calls" : "repository execution limit"} + 3 optional discussion calls` : "No credentials needed"}</span>
             </div>
-            {createMode === "live" && <>{!liveStatus.ready && <p className="warning">{liveStatus.reason}</p>}<div className="actions"><button type="button" onClick={()=>navigate("tickets")}>Browse tickets and check readiness</button><button type="button" onClick={fillPilotExample}>Fill pilot example</button><button type="button" onClick={()=>{setTitle("");setRequirement("");setCriteria("");}}>Clear fields</button></div><p>Source and ticket content will be sent to the configured model provider(s). The plan approval policy below controls when implementation can start. GitHub checks and the approved merge policy are required before merging.</p><label>GitHub issue number (optional)<input type="number" min={1} value={issueNumber} onChange={e => setIssueNumber(e.target.value)} placeholder="Leave blank to use the requirement below" /></label><p>An issue uses its own structured requirement and acceptance criteria, saved model defaults, and manual merge. Use the ticket picker to preview readiness. Leave the issue number blank to enter a standalone requirement.</p></>}
+            {createMode === "live" && <>{!liveStatus.ready && <p className="warning">{liveStatus.reason}</p>}<div className="actions"><button type="button" onClick={()=>navigate("tickets")}>Browse tickets and check readiness</button><button type="button" onClick={fillPilotExample}>Fill pilot example</button><button type="button" onClick={()=>{setTitle("");setRequirement("");setCriteria("");}}>Clear fields</button></div><p>One invalid implementation format may trigger an extra paid call within the run limit. Source and ticket content will be sent to the configured model provider(s). The plan approval policy below controls when implementation can start. GitHub checks and the approved merge policy are required before merging.</p><label>GitHub issue number (optional)<input type="number" min={1} value={issueNumber} onChange={e => setIssueNumber(e.target.value)} placeholder="Leave blank to use the requirement below" /></label><p>An issue uses its own structured requirement and acceptance criteria, saved model defaults, and manual merge. Use the ticket picker to preview readiness. Leave the issue number blank to enter a standalone requirement.</p></>}
             {createMode === "live" && !issueNumber && <label>Plan approval for this run<Select aria-label="Plan approval for this run" value={planApprovalMode} onChange={e=>setPlanApprovalMode(e.target.value)} disabled={busy}>
               <option value="repository_default">Use repository policy</option>
               <option value="manual">Require manual plan approval for this run</option>
@@ -909,7 +924,7 @@ function App() {
                   </div>
                   {isLive && run.discussion_enabled && <p className="helper">Discussion calls: {run.discussion_spent ?? 0}/{run.discussion_budget}. Completed or reserved calls: {run.spent + run.reserved + (run.discussion_spent ?? 0)}.</p>}
                   {isLive && terminal && run.reserved > 0 && <p className="warning">{run.reserved} call outcome(s) remain unconfirmed. The run has stopped; this does not mean a call is still running. Provider usage may have been incurred. Check diagnostic details before starting another paid run.</p>}
-                  <RunRetry key={run.id} run={run} online={online} busy={busy} onOpenRun={(id) => { setSelected(id); setRun(null); }} />
+                  <RunRetry key={run.id} run={run} online={online && liveStatus.diskStatus !== "blocked"} busy={busy} onOpenRun={(id) => { setSelected(id); setRun(null); }} />
                   <div className="budget"><span>{isLive ? "Execution call limit (discussion tracked separately)" : "Simulation budget"} <b>{Math.max(0, run.budget - run.spent - run.reserved)} {isLive ? "calls" : "units"} available</b></span><meter min={0} max={run.budget} value={run.spent + run.reserved} aria-label={isLive ? "Spent and reserved execution calls" : "Spent and reserved simulation budget"} /></div>
                   {run.workflow_status &&
                     run.workflow_status !== "running" &&
@@ -997,7 +1012,7 @@ function App() {
                     <AuditExport id={run.id}/>
                   </div>
                 </div>
-                {run.plan && <PlanReview key={run.id} run={run} busy={busy} online={online} act={act} />}
+                {run.plan && <PlanReview key={run.id} run={run} busy={busy} online={online && (!isLive || liveStatus.diskStatus !== "blocked")} act={act} />}
                 {run.evidence.length > 0 && (
                   <div className="panel">
                     <div className="section-title">
@@ -1119,6 +1134,7 @@ function App() {
         onOpenGuide={openQuickStart}
       />
     </div>
+    </DiskBlocked.Provider>
   );
 }
 createRoot(document.getElementById("root")!).render(<AuthGate><App /></AuthGate>);

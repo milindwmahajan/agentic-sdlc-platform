@@ -1,3 +1,4 @@
+import {createContext, useContext} from 'react';
 import {csrfToken} from './Auth';
 // Each tab binds all API operations to its selected repository; secrets never enter the browser.
 export const defaultRepository = 'example/task-tracker-pilot';
@@ -36,3 +37,6 @@ export function paidHandoffText(mode: PlanApprovalMode): string {
     ? 'I authorize paid planning and implementation. Clear plans (0 blocking questions) auto-approve. Merge requires human approval. An invalid implementation format may trigger one extra paid call within the run budget.'
     : 'I authorize paid planning for this approved ticket. Implementation requires human plan approval.';
 }
+
+export const DiskBlocked = createContext(false);
+export const useDiskBlocked = () => useContext(DiskBlocked);

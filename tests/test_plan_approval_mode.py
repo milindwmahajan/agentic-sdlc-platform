@@ -439,7 +439,15 @@ def test_tracing_sync_snapshot_feedback_distinguishes_auto_vs_human_approval(
 
 
 @pytest.mark.parametrize(
-    "outcome,limit,attempts", [("fixed", 6, 2), ("invalid", 10, 2), ("invalid", 5, 1), ("policy", 10, 1)]
+    "outcome,limit,attempts",
+    [
+        ("undersized", 4, 0),
+        ("repair", 7, 2),
+        ("fixed", 6, 2),
+        ("invalid", 10, 2),
+        ("invalid", 5, 1),
+        ("policy", 10, 1),
+    ],
 )
 def test_implementation_correction_is_bounded(monkeypatch, outcome, limit, attempts):
     async def check():
@@ -465,10 +473,20 @@ def test_implementation_correction_is_bounded(monkeypatch, outcome, limit, attem
         requests = []
 
         async def dispatch(name, value, **kwargs):
+            if outcome == "repair":
+                if name == "live_preflight":
+                    return {"files": value["files"], "issues": [{"kind": "lint", "code": "F821"}]}
+                if name == "live_repair":
+                    calls.append(name)
+                    return {"files": {"src/app.py": "x = 3"}}
             if name == "live_implement":
                 requests.append(value)
                 if len(requests) == 1 or outcome == "invalid":
-                    result = {"error": "rejected", "usage": {"role": "implementer"}}
+                    result = {
+                        "error": "rejected",
+                        "stop_code": "implementation_schema",
+                        "usage": {"role": "implementer"},
+                    }
                     if outcome != "policy":
                         result["schema_feedback"] = "files (missing)"
                     return result
@@ -483,9 +501,46 @@ def test_implementation_correction_is_bounded(monkeypatch, outcome, limit, attem
         assert "implementation_correction" not in context
         if attempts == 2:
             assert "files (missing)" in requests[1]["implementation_correction"]
-        assert result["spent"] == (6 if outcome == "fixed" else 1 + attempts)
+        if outcome in {"repair", "undersized"}:
+            assert result["stop_code"] == "verification_budget"
+            assert calls.count("live_repair") == (1 if outcome == "repair" else 0)
+            assert "live_review" not in calls and "live_test_author" not in calls
+        if outcome == "fixed":
+            assert "stop_code" not in result
+        assert result["spent"] == {"fixed": 6, "repair": 4}.get(outcome, 1 + attempts)
         assert result["reserved"] == 0
         assert ("live_publish" in calls) == (outcome == "fixed")
         assert result["state"] == ("pr_opened" if outcome == "fixed" else "needs_attention")
 
     asyncio.run(check())
+
+
+def test_reviews_require_capacity_for_both_agents(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from sdlc_platform.live.workflow import StopRun
+
+    live = LiveWorkflow()
+    live.reserve_verification = True
+    live.s = {"budget": 7, "spent": 5, "reserved": 1}
+    monkeypatch.setattr(live, "step", AsyncMock())
+    monkeypatch.setattr(live, "operation", AsyncMock())
+    with pytest.raises(StopRun):
+        asyncio.run(live.run_reviews({}))
+    live.operation.assert_not_awaited()
+    assert live.s["stop_code"] == "verification_budget"
+
+
+def test_low_disk_blocks_even_a_previously_queued_model_request(monkeypatch):
+    from sdlc_platform.live.policy import GateError
+
+    monkeypatch.setattr("sdlc_platform.operations.disk", lambda path: {"status": "blocked", "free_bytes": 0})
+    with pytest.raises(GateError, match="disk space"):
+        models.Model().complete("planner", "", {})
+
+
+def test_short_budget_rejected_before_planning():
+    from sdlc_platform.live.policy import GateError
+
+    with pytest.raises(GateError, match="Execution budget"):
+        activities.live_prepare.__wrapped__({"_repository_profile": {"max_calls": 4}})

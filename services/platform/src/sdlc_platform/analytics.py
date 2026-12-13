@@ -56,6 +56,19 @@ def _percentile(values: list[float], pct: float) -> float | None:
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
+STOP_LABELS = {
+    "verification_budget": "Insufficient verification budget",
+    "base_changed": "Base branch changed",
+    "test_author_schema": "Invalid test-agent format",
+    "test_author_policy": "Test-agent file policy rejection",
+    "repair_rejected": "Repair output rejected",
+    "implementation_schema": "Invalid implementation format",
+    "implementation_policy": "Implementation policy rejection",
+    "missing_unit_tests": "Missing implementation tests",
+    "disk_space": "Insufficient disk space",
+}
+
+
 def classify_stop_reason(run: dict) -> tuple[str, str] | None:
     state = run.get("state")
     if state in {"cancelled", "expired"}:
@@ -70,6 +83,20 @@ def classify_stop_reason(run: dict) -> tuple[str, str] | None:
     failures = run.get("verification_failures", [])
     failed_kinds.update(f.get("kind") for f in failures if f.get("kind"))
     msg = ((run.get("events") or [{}])[-1].get("message") or "").lower()
+    # Explicit terminal causes outrank evidence left over from a previous check.
+    code = run.get("stop_code")
+    if code in STOP_LABELS:
+        return code, STOP_LABELS[code]
+    for prefix, code in (
+        ("base changed;", "base_changed"),
+        ("test-agent response schema rejected", "test_author_schema"),
+        ("test-agent file policy rejected", "test_author_policy"),
+        ("repair output violates", "repair_rejected"),
+        ("repair rejected:", "repair_rejected"),
+        ("acceptance repair", "repair_rejected"),
+    ):
+        if prefix in msg:
+            return code, STOP_LABELS[code]
     if "implementation output violates the schema" in msg:
         if "file policy" in msg:
             return ("model_schema_or_policy", "Model Schema / Policy Rejection")

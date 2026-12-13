@@ -259,6 +259,9 @@ def test_api_validators_lifespan_middleware_and_routes(monkeypatch: pytest.Monke
         )
         assert client.get("/v1/health").json()["pgvector"]
 
+        with scope({"repository": "org/small", "registry_status": "ready", "max_calls": 4}):
+            limited = client.get("/v1/live/status").json()
+            assert not limited["ready"] and limited["execution_limit"] == 4
         with scope({"repository": "org/draft", "registry_status": "draft"}):
             st_draft = client.get("/v1/live/status").json()
             assert st_draft["ready"] is False and "passing preflight" in st_draft["reason"]

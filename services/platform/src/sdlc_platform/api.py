@@ -331,6 +331,13 @@ async def live_status():
         return {"ready": False, "reason": "Live execution is disabled. Configure the opt-in live runner."}
     value = {**await asyncio.to_thread(runner_health), "plan_approval_mode": plan_approval_mode()}
     selected = repository_current.get()
+    limits = selected or value.get("model_config") or {}
+    value["execution_limit"] = min(10, limits.get("max_calls", 10))
+    if value["ready"] and value["execution_limit"] < 5:
+        value.update(
+            ready=False,
+            reason="At least five calls are required for planning, implementation, tests and both reviews.",
+        )
     if selected:
         value["repository"] = selected["repository"]
         if selected["registry_status"] != "ready":
