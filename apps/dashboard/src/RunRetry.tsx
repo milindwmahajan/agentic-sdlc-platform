@@ -10,6 +10,8 @@ export function RunRetry({
   run: {
     id: string;
     revision: number;
+    reserved?: number;
+    operations?: {outcome:string}[];
     mode?: string;
     state: string;
     pr?: unknown;
@@ -36,6 +38,9 @@ export function RunRetry({
         </button>
       </div>
     );
+  }
+  if (run.reserved || run.operations?.some(op=>op.outcome==="unconfirmed")) {
+    return <p className="warning">Retry paused. Check provider usage and GitHub for an existing PR before authorizing new work. Review the audit bundle for the operation history.</p>;
   }
   async function submitRetry() {
     if (confirmed !== key || submitting || busy || !online) return;

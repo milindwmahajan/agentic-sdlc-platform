@@ -52,6 +52,7 @@ def assemble(state, contexts, governance, observed_at):
             and (state.get("plan_approval") or {}).get("digest") == state.get("approved_plan")
         ),
         "context_snapshots": contexts,
+        "operations": state.get("operations", []),
         "verification": state.get("evidence", []),
         "retry_authorization": state.get("retry_authorization"),
         "prior_reviews": state.get("prior_reviews", []),

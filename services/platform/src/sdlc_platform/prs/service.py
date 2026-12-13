@@ -131,6 +131,10 @@ def request_retry(run_id: str, expected_revision: int) -> dict:
         raise GateError("Retry is only allowed for stopped pre-PR live runs")
     if run.get("revision") != expected_revision:
         raise GateError("Run changed; refresh before retrying")
+    if run.get("reserved") or any(op["outcome"] == "unconfirmed" for op in run.get("operations", [])):
+        raise GateError(
+            "Unconfirmed charge or publication. Reconcile provider usage and GitHub before another run."
+        )
     from ..live.catalog import resolve_selection
     from ..repositories.context import current, for_slug, require_ready
     from ..repositories.models import PILOT

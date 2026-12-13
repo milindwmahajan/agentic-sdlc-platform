@@ -78,6 +78,7 @@ type Run = {
   budget: number;
   spent: number;
   reserved: number;
+  operations?: {outcome:string;activity:string}[];
   cycle: number;
   discussion_enabled?: boolean;
   discussion_budget?: number;
@@ -99,6 +100,7 @@ type Run = {
   workflow_status?: string;
 };
 const recoveryAdvice:Record<string,string> = {
+  other_failure: "Keep this run stopped. Inspect its timeline and diagnostic reference before deciding how to proceed.",
   verification_budget: "Narrow the ticket scope or check the repository call limit before starting a new run. Both reviews are mandatory.",
   base_changed: "Start a new run from the latest base and review the updated plan before approving it.",
   test_author_schema: "Check the test agent’s output format and model configuration before retrying.",
@@ -898,6 +900,10 @@ function App() {
                     <button type="button" onClick={()=>{setBoardTicket(run.backlog_item_id!);navigate("backlog");}}>View source ticket</button>
                   </>}
                 </div>}
+                {isLive && run.state==="needs_attention" && <p className="helper">
+                  {run.pr ? "PR recorded." : run.operations?.some(op=>op.activity==="live_publish") ? "Publication attempted. Confirm the result on GitHub." : "No PR recorded in Studio."}
+                  {" "}{run.spent} execution calls recorded · {run.reserved} unconfirmed. A new run requires separate authorization.
+                </p>}
                 {run.state==="needs_attention" && run.stop_reason && recoveryAdvice[run.stop_reason.code] &&
                   <div className="notice next-action">
                     <strong>{run.stop_reason.label}</strong>
