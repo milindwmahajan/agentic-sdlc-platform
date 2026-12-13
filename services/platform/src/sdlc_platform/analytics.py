@@ -56,7 +56,7 @@ def _percentile(values: list[float], pct: float) -> float | None:
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
-def _classify_stop_reason(run: dict) -> tuple[str, str] | None:
+def classify_stop_reason(run: dict) -> tuple[str, str] | None:
     state = run.get("state")
     if state in {"cancelled", "expired"}:
         return ("cancelled_or_expired", "Cancelled / Expired")
@@ -70,6 +70,16 @@ def _classify_stop_reason(run: dict) -> tuple[str, str] | None:
     failures = run.get("verification_failures", [])
     failed_kinds.update(f.get("kind") for f in failures if f.get("kind"))
     msg = ((run.get("events") or [{}])[-1].get("message") or "").lower()
+    if "implementation output violates the schema" in msg:
+        if "file policy" in msg:
+            return ("model_schema_or_policy", "Model Schema / Policy Rejection")
+        return ("implementation_schema", "Invalid implementation format")
+    if "implementation must include new unit tests" in msg:
+        return ("missing_unit_tests", "Missing implementation tests")
+    if "implementation rejected:" in msg:
+        return ("implementation_policy", "Implementation policy rejection")
+    if "disk space" in msg or "gib free" in msg:
+        return ("disk_space", "Insufficient disk space")
     if "security_review" in failed_kinds or "security review" in msg:
         return ("security_review_block", "Security Review Block")
     if "code_review" in failed_kinds or "independent review" in msg:
@@ -290,7 +300,7 @@ def summarize(
         if r.get("state") in {"pr_conflicted", "pr_behind_base"}:
             bad.add("conflict/stale_base")
         failures.update(bad)
-        reason = _classify_stop_reason(r)
+        reason = classify_stop_reason(r)
         if reason:
             stop_reasons[reason].append(r["id"])
         is_merged_run = (

@@ -153,7 +153,9 @@ test('1-click goal save and generate, auto-load AI proposal, interactive waves a
    if(epics.length===1&&pollCount++>=1){
     epics=[{...epics[0],revision:3,state:'draft',generated:true,operation:{id:'j1',status:'completed',message:'Proposal ready'},items:['t1','t2'],proposal:generatedProposal}];
    }
-   return r.fulfill({json:{epics,queue,plan_approval_mode:planMode}});
+   return r.fulfill({json:{epics,queue,plan_approval_mode:planMode,delivery_costs:{
+    t1:{attempts:3,priced:2,estimated_usd:2.5},t2:{attempts:1,priced:1,estimated_usd:1.25},
+   }}});
   }
   if(path==='/v1/epics'&&post){epics=[{id:'e-auto',goal:body,proposal:{questions:[],tickets:[],risks:[],rationale:''},revision:1,state:'draft',rounds:0,items:[]}];return r.fulfill({status:201,json:epics[0]});}
   if(path==='/v1/epics/e-auto/generate'){epics=[{...epics[0],revision:2,state:'drafting',generated:true,operation:{id:'j1',status:'pending',message:'Running'}}];return r.fulfill({status:202,json:{id:'j1'}});}
@@ -172,6 +174,8 @@ test('1-click goal save and generate, auto-load AI proposal, interactive waves a
  await expect(page.locator('code.file-chip',{hasText:'src/api.py'})).toBeVisible();
  await expect(page.getByText('Affects T2',{exact:true})).toBeVisible();
  await expect(page.getByLabel('Epic delivery progress')).toContainText('1/2 stories merged');
+ await expect(page.getByLabel('Delivery cost summary')).toContainText('4 attempts · Partial estimate $3.7500 (3 priced)');
+ await expect(page.getByRole('region',{name:'Story delivery'})).toContainText('1 attempt · Estimated $1.2500');
  await page.getByRole('button',{name:/T2 · Rename task/}).click();
  await expect(page.getByLabel('Ticket T2 title',{exact:true})).toBeVisible();
  await page.locator('#ticket-editor-T2').getByText('Edit ticket details',{exact:true}).click();

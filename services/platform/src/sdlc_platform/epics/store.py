@@ -286,3 +286,34 @@ def finish(job, proposal, evidence):
                 job["id"],
             ),
         )
+
+
+def delivery_costs(repository):
+    """Count each live snapshot once, including retries and superseded ticket revisions."""
+    from ..analytics_pricing import run_cost
+
+    costs = {}
+    with connection() as c:
+        rows = c.execute(
+            """SELECT b.id, s.payload->'model_usage', s.payload->'spent',
+                      s.payload->'discussion_spent', s.payload->'reserved'
+               FROM run_snapshots s JOIN backlog_items b ON b.id=s.payload->>'backlog_item_id'
+               WHERE b.payload->>'repository'=%s AND s.payload->>'repository'=%s
+                 AND s.payload->>'mode'='live' AND b.payload->>'epic_id' IS NOT NULL""",
+            (repository, repository),
+        )
+        for key, usage, spent, discussion, reserved in rows:
+            entry = costs.setdefault(key, {"attempts": 0, "priced": 0, "estimated_usd": 0.0})
+            entry["attempts"] += 1
+            estimate = run_cost(
+                {
+                    "model_usage": usage,
+                    "spent": spent or 0,
+                    "discussion_spent": discussion or 0,
+                    "reserved": reserved,
+                }
+            )
+            if estimate is not None:
+                entry["priced"] += 1
+                entry["estimated_usd"] += estimate
+    return costs

@@ -436,3 +436,56 @@ def test_tracing_sync_snapshot_feedback_distinguishes_auto_vs_human_approval(
     )
     assert emitted_human == ["human_plan_approved"]
     assert created[1][0] == "human_plan_approved"
+
+
+@pytest.mark.parametrize(
+    "outcome,limit,attempts", [("fixed", 6, 2), ("invalid", 10, 2), ("invalid", 5, 1), ("policy", 10, 1)]
+)
+def test_implementation_correction_is_bounded(monkeypatch, outcome, limit, attempts):
+    async def check():
+        async def wait(predicate, **kwargs):
+            assert predicate()
+
+        context = {
+            "requirement": "Implement endpoint",
+            "criteria": ["Verify behavior"],
+            "plan": mapped_plan(deepcopy(RAW_PLAN), ["Verify behavior"]),
+            "base": {"sha": "base"},
+            "issue": None,
+            "baseline": [],
+            "profile": {"id": "p1", "repository": "org/app", "max_calls": limit},
+            "image": "sha256:img",
+            "model_config": {"roles": {}},
+            "plan_approval_mode": "auto_when_clear",
+        }
+        calls = _setup_live_workflow_monkeypatches(monkeypatch, context, wait)
+        from sdlc_platform.live.workflow import workflow
+
+        execute = workflow.execute_activity
+        requests = []
+
+        async def dispatch(name, value, **kwargs):
+            if name == "live_implement":
+                requests.append(value)
+                if len(requests) == 1 or outcome == "invalid":
+                    result = {"error": "rejected", "usage": {"role": "implementer"}}
+                    if outcome != "policy":
+                        result["schema_feedback"] = "files (missing)"
+                    return result
+            return await execute(name, value, **kwargs)
+
+        monkeypatch.setattr(workflow, "execute_activity", dispatch)
+        result = await LiveWorkflow().run(
+            {"title": "Correction", "requirement": "Implement endpoint", "criteria": ["Verify behavior"]}
+        )
+        assert result["budget"] == limit
+        assert len(requests) == attempts
+        assert "implementation_correction" not in context
+        if attempts == 2:
+            assert "files (missing)" in requests[1]["implementation_correction"]
+        assert result["spent"] == (6 if outcome == "fixed" else 1 + attempts)
+        assert result["reserved"] == 0
+        assert ("live_publish" in calls) == (outcome == "fixed")
+        assert result["state"] == ("pr_opened" if outcome == "fixed" else "needs_attention")
+
+    asyncio.run(check())

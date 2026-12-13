@@ -33,6 +33,6 @@ export function planApprovalLabel(mode: PlanApprovalMode | undefined): string {
 
 export function paidHandoffText(mode: PlanApprovalMode): string {
   return mode === 'auto_when_clear'
-    ? 'I authorize paid planning and implementation. Clear plans (0 blocking questions) auto-approve. Merge requires human approval.'
+    ? 'I authorize paid planning and implementation. Clear plans (0 blocking questions) auto-approve. Merge requires human approval. An invalid implementation format may trigger one extra paid call within the run budget.'
     : 'I authorize paid planning for this approved ticket. Implementation requires human plan approval.';
 }

@@ -443,3 +443,42 @@ def test_queue_blocked_after_approval_group_and_failed_run_is_not_active():
     assert failed["group"] == "blocked" and failed["run_id"] == "stopped-run"
     assert "attention" in failed["blockers"][0]
     assert next(q for q in rows if q["id"] == dependent["id"])["group"] == "blocked"
+
+
+def test_delivery_costs_bind_attempts_to_story_and_repository():
+    first, second = materialized()["items"]
+    usage = [
+        {
+            "provider": "openai",
+            "model": "gpt-4.1",
+            "usage": {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
+        }
+    ]
+    with connection() as c:
+        for index, changes in enumerate(
+            [
+                {},
+                {"approved_revision": 2},
+                {"reserved": 1},
+                {"repository": "other/repo"},
+                {"mode": "simulation"},
+                {"backlog_item_id": second, "model_usage": []},
+            ]
+        ):
+            payload = {
+                "repository": "o/r",
+                "backlog_item_id": first,
+                "approved_revision": 1,
+                "mode": "live",
+                "model_usage": usage,
+                "spent": 1,
+                **changes,
+            }
+            c.execute(
+                "INSERT INTO run_snapshots(id,revision,payload) VALUES(%s,1,%s)",
+                (f"attempt-{index}", Jsonb(payload)),
+            )
+    costs = store.delivery_costs("o/r")
+    assert costs[first] == {"attempts": 3, "priced": 2, "estimated_usd": pytest.approx(0.00056)}
+    assert costs[second] == {"attempts": 1, "priced": 0, "estimated_usd": 0}
+    assert not store.delivery_costs("other/repo")

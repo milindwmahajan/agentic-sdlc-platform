@@ -278,3 +278,20 @@ def test_run_estimate_requires_complete_pricing(monkeypatch):
     assert api._run_summary(run)["estimated_cost_usd"] > 0
     for change in ({"reserved": 1}, {"discussion_spent": 1}, {"model_usage": [{}]}):
         assert api._run_summary({**run, **change})["estimated_cost_usd"] is None
+
+
+def test_distinct_run_failure_categories(monkeypatch):
+    monkeypatch.setattr(api, "pr_overlay", lambda state: state)
+    monkeypatch.setattr(api, "trace_overlay", lambda state: state)
+    for message, code in [
+        (
+            "Implementation output violates the schema, file policy, or required unit tests.",
+            "model_schema_or_policy",
+        ),
+        ("Implementation output violates the schema: files (missing).", "implementation_schema"),
+        ("Implementation rejected: Implementation must include new unit tests", "missing_unit_tests"),
+        ("Implementation rejected: protected file", "implementation_policy"),
+        ("Less than 2 GiB free disk space", "disk_space"),
+    ]:
+        run = {"state": "needs_attention", "events": [{"message": message}]}
+        assert api._run_summary(run)["stop_reason"]["code"] == code

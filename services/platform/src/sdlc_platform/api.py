@@ -605,16 +605,16 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
 
 
 def _run_summary(snapshot: dict) -> dict:
-    from .analytics_pricing import estimate_call
+    from .analytics import classify_stop_reason
+    from .analytics_pricing import run_cost
 
     state = trace_overlay(pr_overlay(snapshot))
-    usage = state.get("model_usage") or []
-    if not usage:
-        return state
-    prices = [estimate_call(record) for record in usage]
-    expected = state.get("spent", 0) + state.get("discussion_spent", 0)
-    complete = not state.get("reserved") and len(usage) >= expected and None not in prices
-    return {**state, "estimated_cost_usd": sum(prices) if complete else None}
+    reason = classify_stop_reason(state)
+    if reason and state.get("state") == "needs_attention":
+        state = {**state, "stop_reason": {"code": reason[0], "label": reason[1]}}
+    if state.get("model_usage"):
+        state = {**state, "estimated_cost_usd": run_cost(state)}
+    return state
 
 
 @app.get("/v1/runs")

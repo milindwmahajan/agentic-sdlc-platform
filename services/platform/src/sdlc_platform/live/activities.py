@@ -421,6 +421,11 @@ def live_implement(context: dict) -> dict:
         ).instructions,
         {
             **model_context(context),
+            **(
+                {"correction": context["implementation_correction"]}
+                if context.get("implementation_correction")
+                else {}
+            ),
             "existing_paths": sorted(context["files"]),
             "immutable_test_paths": sorted(p for p in context["files"] if is_test(p, stack_id, ws_root)),
             "output_schema": Changes.model_json_schema(),
@@ -431,14 +436,22 @@ def live_implement(context: dict) -> dict:
         files = apply_changes(context["files"], changes, "implementer")
         if not any(is_test(p, stack_id, ws_root) and p not in context["files"] for p in files):
             raise GateError("Implementation must include new unit tests")
-    except (ValidationError, GateError) as exc:
+    except ValidationError as exc:
         diagnostics.failure(exc)
+        # Send only known schema locations and error codes, never rejected source or input values.
+        problems = []
+        for problem in exc.errors(include_input=False, include_url=False)[:5]:
+            path = ".".join(str(part) for part in problem["loc"]) or "response"
+            problems.append(f"{path} ({problem['type']})")
+        detail = ", ".join(problems)
         return {
-            "error": f"Implementation rejected: {exc}"
-            if isinstance(exc, GateError)
-            else "Implementation output violates the schema, file policy, or required unit tests.",
+            "error": f"Implementation output violates the schema: {detail}.",
+            "schema_feedback": detail,
             "usage": usage,
         }
+    except GateError as exc:
+        diagnostics.failure(exc)
+        return {"error": f"Implementation rejected: {exc}", "usage": usage}
     return {"files": files, "usage": usage}
 
 

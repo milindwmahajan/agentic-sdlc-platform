@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 
 type PlanRun = {
+  budget?: number;
   merge_policy?: {mode:"manual"|"automatic";revision:number};
   task_contract?: string;
   model_config?: {roles: Record<string, {provider: string; model: string}>};
@@ -52,7 +53,7 @@ export function PlanReview({ run, busy, online, act }: Props) {
       {(waiting || responding) && <form onSubmit={send}>
         <label htmlFor="plan-message">Your question or requested change</label>
         <textarea id="plan-message" value={message} onChange={e => setMessage(e.target.value)} maxLength={2000} disabled={busy || responding || !remaining} placeholder="Ask about the approach, tests, risks, or a decision…" aria-describedby="discussion-cost" />
-        <p id="discussion-cost" className="helper">Sending uses one paid planner call. Up to three discussion calls are separate from the seven-call implementation and repair budget. Sending a message requires approval of the resulting version.</p>
+        <p id="discussion-cost" className="helper">Sending uses one paid planner call. Discussion calls have a separate limit. The execution budget{run.budget ? ` of ${run.budget} calls` : ""} includes implementation, corrections, tests and reviews. An invalid implementation format may trigger one extra paid call within that budget. Sending a message requires approval of the resulting version.</p>
         {!remaining && <p className="warning">Discussion limit reached. Approve if the plan is clear and has no blockers, or cancel and start a new run with clarified requirements.</p>}
         <div className="actions"><button type="submit" disabled={busy || !online || !waiting || !remaining || !message.trim()}>Send to planner</button><small>{message.length}/2000</small></div>
       </form>}

@@ -35,6 +35,7 @@ async def listing():
     return {
         "epics": await safe(store.listing, repository()),
         "queue": await safe(queue, repository()),
+        "delivery_costs": await safe(store.delivery_costs, repository()),
         "plan_approval_mode": plan_approval_mode(),
     }
 

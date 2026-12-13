@@ -443,6 +443,11 @@ class LiveWorkflow:
             if prepared.get("error"):
                 await self.step("needs_attention", prepared["error"])
                 raise StopRun
+            correction_enabled = workflow.patched("implementation-schema-correction-v1")
+            if correction_enabled:
+                self.s["budget"] = min(
+                    self.s["budget"], context["profile"].get("max_calls", self.s["budget"])
+                )
             if discussion_enabled:
                 await self.discuss_until_approved(context)
             else:
@@ -478,6 +483,23 @@ class LiveWorkflow:
                 "implementing", "Development agent is generating application changes and unit tests."
             )
             implemented = await self.operation("live_implement", context, model_calls=1)
+            # A completed but malformed response can be regenerated once. Keep capacity
+            # for independent tests and both reviews. Never replay an uncertain provider call.
+            if (
+                implemented.get("schema_feedback")
+                and correction_enabled
+                and self.s["spent"] + self.s["reserved"] + 4 <= self.s["budget"]
+            ):
+                feedback = implemented["schema_feedback"]
+                await self.step("implementing", f"Correcting invalid implementation format once: {feedback}.")
+                implemented = await self.operation(
+                    "live_implement",
+                    {
+                        **context,
+                        "implementation_correction": f"Regenerate the complete response against output_schema. Fix: {feedback}.",
+                    },
+                    model_calls=1,
+                )
             if implemented.get("error"):
                 await self.step("needs_attention", implemented["error"])
                 raise StopRun

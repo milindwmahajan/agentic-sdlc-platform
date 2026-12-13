@@ -83,6 +83,7 @@ test("stopped live run shows the failing test and repair count", async ({ page }
   const run = {id: "live-failure", mode: "live", title: "Concurrency check", requirement: "Bound task capacity",
     criteria: ["Concurrent requests preserve capacity"], state: "needs_attention", revision: 10, generation: 1,
     budget: 7, spent: 4, reserved: 0, cycle: 2, plan: null, plan_digest: null, candidate: null, evidence: [],
+    stop_reason: {code: "sandbox_test_failure", label: "Sandbox Test Failure"},
     verification_failures: [{kind: "unit_tests", summary: "FAILED tests/test_tasks.py::test_concurrent_capacity_limit - assert 5 == 1"}],
     events: [{sequence:1, state:"needs_attention", message:"Repair limit reached", timestamp:"2026-12-02T23:38:08Z"}]};
   await page.route("**/v1/**", route => {
@@ -91,6 +92,7 @@ test("stopped live run shows the failing test and repair count", async ({ page }
   });
   await page.goto("/");
   await expect(page.getByText("Stopped: test_concurrent_capacity_limit failed after 2 repair attempts.", {exact:true})).toBeVisible();
+  await expect(page.getByText(/Review the failing tests and the last repair/)).toBeVisible();
   await expect(page.getByText("Repeated failures on unchanged inputs can stop repair early.", {exact:false})).toBeVisible();
   await expect(page.getByText("See the timeline for the last recorded step.", {exact:false})).toHaveCount(0);
 });
