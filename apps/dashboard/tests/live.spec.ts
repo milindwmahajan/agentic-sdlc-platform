@@ -19,7 +19,7 @@ test("live run uses its own endpoint and never claims CI or merge completion", a
   const run = {id: "live-fixture", mode: "live", title: "Create a task", requirement: "A live fixture requirement",
     criteria: ["A task can be created"], state: "pr_opened", revision: 10, generation: 1, budget: 5,
     spent: 5, reserved: 0, cycle: 0, plan: ["Implement the task API"], plan_digest: "plan", candidate: "a".repeat(40),
-    evidence: [{kind: "unit_tests", status: "passed", tests: 12, summary: "12 passed", candidate: "a".repeat(40)}, {kind: "security_review", status: "passed", tests: null, summary: "Local pilot accepted", candidate: "a".repeat(40), findings: [], advisories: ["Add public ingress limits before deployment"]}],
+    evidence: [{kind: "unit_tests", status: "passed", tests: 12, criteria_results:[{id:"AC-1",status:"passed",cases:[{module:"tests.test_independent",test:"test_ac1_returns_created",status:"passed"}]}], summary: "12 passed", candidate: "a".repeat(40)}, {kind: "security_review", status: "passed", tests: null, summary: "Local pilot accepted", candidate: "a".repeat(40), findings: [], advisories: ["Add public ingress limits before deployment"]}],
     events: [], repository: "example/task-tracker-pilot", base: "base",
     pr: {url: "https://github.com/example/task-tracker-pilot/pull/2", number: 2, candidate: "a".repeat(40)},
     model_config: {roles: {implementer: {provider:"openai", model:"example-model"}}},
@@ -48,6 +48,8 @@ test("live run uses its own endpoint and never claims CI or merge completion", a
   await expect(page.getByText("Local tests and agent reviews passed.", {exact:false})).toContainText("does not claim CI or merge has completed");
   await expect(page.getByRole("button", {name: "Acknowledge simulated review"})).toHaveCount(0);
   await expect(page.getByRole("link", {name: "View diagnostic details"})).toHaveAttribute("href", "/v1/runs/live-fixture/diagnostics");
+  await page.getByText("Acceptance criteria · independent tests").click();
+  await expect(page.getByText(/test_ac1_returns_created/)).toBeVisible();
   await expect(page.getByText("Advisory notes", {exact:true})).toBeVisible();
   await expect(page.getByText("Add public ingress limits before deployment")).toBeVisible();
   await expect(page.getByText("Blocking findings", {exact:true})).toHaveCount(0);

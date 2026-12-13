@@ -33,6 +33,7 @@ type Evidence = {
   tests: number | null;
   summary: string;
   candidate: string;
+  criteria_results?: {id:string;status:string;cases:{test:string;module:string;status:string}[]}[];
   findings?: string[];
   advisories?: string[];
   criteria?: string[];
@@ -295,7 +296,7 @@ function App() {
   const [runModeFilter, setRunModeFilter] = useState<"all" | "live" | "simulation">("all");
   const [runLimit, setRunLimit] = useState(25);
   const [runs, setRuns] = useState<Run[]>([]),
-    [selected, setSelected] = useState<string | null>(null),
+    [selected, setSelected] = useState<string | null>(()=>sessionStorage.getItem('sdlc.lastRun.'+selectedRepository())),
     [run, setRun] = useState<Run | null>(null);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -373,13 +374,17 @@ function App() {
         setConnection("online");
         setUpdated(new Date().toLocaleTimeString());
         if (!selected && list.length) setSelected(list[0].id);
+        if(selected)sessionStorage.setItem('sdlc.lastRun.'+selectedRepository(),selected);
         if (selected) {
           try {
             const current = await api("/runs/" + selected);
             if (!stopped) setRun(current);
           } catch {
             const fallback = list.find((item: Run) => item.id === selected) ?? null;
-            if (!stopped && fallback) setRun(fallback);
+            if (!stopped) {
+              setRun(fallback);
+              if(!fallback && list.length)setSelected(list[0].id);
+            }
           }
         }
       } catch {
@@ -883,6 +888,16 @@ function App() {
                   {run.automation_state ? <p role="status">Delivered through a verified GitHub merge. The automated workflow stopped before publication.</p> : ["cancelled", "expired", "needs_attention"].includes(run.state) ? <p className="journey-paused">{stoppedReason(run)}</p> :
                   <ol className="stages" aria-label="Workflow progress">{stages.map((name, i) => <li key={name} className={i < stage || journeyComplete ? "done" : i === stage ? "current" : ""} aria-current={i === stage && !journeyComplete ? "step" : undefined}><span>{i < stage || journeyComplete ? "✓" : String(i + 1).padStart(2, "0")}</span><strong>{name}</strong></li>)}</ol>}
                 </div>
+                {isLive && run.backlog_item_id && <div className="notice next-action">
+                  <strong>BL-{run.backlog_item_id.slice(0,8)} · revision {run.approved_revision}</strong>
+                  {["pr_merged","merged"].includes(run.state) ? <>
+                    <span>Owner review · Check success criteria before accepting the epic.</span>
+                    <button type="button" onClick={()=>navigate("product-owner")}>Review delivery</button>
+                  </> : <>
+                    <span>Review the approved scope and dependencies.</span>
+                    <button type="button" onClick={()=>{setBoardTicket(run.backlog_item_id!);navigate("backlog");}}>View source ticket</button>
+                  </>}
+                </div>}
                 {run.state==="needs_attention" && run.stop_reason && recoveryAdvice[run.stop_reason.code] &&
                   <div className="notice next-action">
                     <strong>{run.stop_reason.label}</strong>
@@ -1045,6 +1060,14 @@ function App() {
                   <div className="panel">
                     <div className="section-title">
                       <h2>Verification evidence</h2>
+                      {isLive && run.evidence.filter(e=>e.kind==='unit_tests' && e.candidate===run.candidate && e.criteria_results?.length).map(e=>
+                        <details key={e.kind}><summary>Acceptance criteria · independent tests</summary>
+                          <p>Observed for {e.candidate}. Inspect assertions before accepting. Missing checks require review.</p>
+                          {e.criteria_results!.map((c,i)=><div key={c.id}>
+                            <strong>{c.id} · {c.status}</strong> {run.criteria[i]}
+                            {c.cases.map((x,j)=><p className="helper" key={j}>{x.module} · {x.test} · {x.status}</p>)}
+                          </div>)}
+                        </details>)}
                       <span>{isLive ? "Candidate-bound execution and review results" : "Fixture results, not real tests"}</span>
                     </div>
                     <div className="evidence-grid">

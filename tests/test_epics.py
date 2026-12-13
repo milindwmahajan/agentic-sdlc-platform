@@ -482,3 +482,16 @@ def test_delivery_costs_bind_attempts_to_story_and_repository():
     assert costs[first] == {"attempts": 3, "priced": 2, "estimated_usd": pytest.approx(0.00056)}
     assert costs[second] == {"attempts": 1, "priced": 0, "estimated_usd": 0}
     assert not store.delivery_costs("other/repo")
+
+
+def test_concurrent_creation_replay_stays_in_repository():
+    key = "11111111-1111-4111-8111-111111111111"
+    with ThreadPoolExecutor(2) as pool:
+        a, b = pool.map(lambda _: store.create(GOAL, "o/r", key), range(2))
+    assert a == b
+    assert store.create(GOAL, "o/other", key)["id"] != a["id"]
+    with pytest.raises(backlog.Conflict):
+        store.create({**GOAL, "title": "Different goal"}, "o/r", key)
+    first = store.generate(a["id"], 1, key, "", True)
+    assert store.generate(a["id"], 1, key, "", True) == first
+    assert store.create(GOAL, "o/r", key)["revision"] == 2

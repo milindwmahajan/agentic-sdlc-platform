@@ -6,6 +6,7 @@ forging a report inside its own process/container. CI and human review remain re
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -104,9 +105,22 @@ def suite(name, target):
     )
     counts = {k: 0 for k in ["tests", "failures", "errors", "skipped"]}
     modules = []
+    cases = []
     if report.exists():
         root = ET.parse(report).getroot()
         modules = sorted({item.get("classname", "") for item in root.iter("testcase")})
+        for case in root.iter("testcase"):
+            test = case.get("name", "").split("[", 1)[0]
+            module = case.get("classname", "")
+            if len(cases) < 300 and re.fullmatch(r"test_ac[1-9][0-9]*_[A-Za-z0-9_]{1,120}", test):
+                status = (
+                    "skipped"
+                    if case.find("skipped") is not None
+                    else (
+                        "failed" if any(case.find(k) is not None for k in ("error", "failure")) else "passed"
+                    )
+                )
+                cases.append({"module": module[:200], "test": test, "status": status})
         for item in root.iter("testsuite"):
             for key in counts:
                 counts[key] += int(item.get(key, "0"))
@@ -116,6 +130,7 @@ def suite(name, target):
         "status": "passed" if passed else "failed",
         **counts,
         "test_modules": modules,
+        "criterion_cases": cases,
         "summary": log,
     }
 

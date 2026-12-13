@@ -297,3 +297,27 @@ test('draft survives workspace navigation and old answers cannot reach a new pai
  await page.getByRole('button',{name:'Save Goal & Generate AI Proposal'}).click();
  await expect.poll(()=>calls.find(call=>call.paid_acknowledged)?.answer).toBe('');
 });
+
+test('lost epic create response reuses save key after reload without authorizing AI',async({page})=>{
+ const keys:string[]=[];
+ await page.route('**/v1/**',async r=>{
+  const req=r.request(),path=new URL(req.url()).pathname;
+  if(req.method()==='POST'){
+   expect(path).toBe('/v1/epics');
+   keys.push(req.headers()['idempotency-key']);
+   return r.abort();
+  }
+  return r.fulfill({json:path==='/v1/epics'?{epics:[],queue:[]}:path.endsWith('/status')?{ready:true}:[]});
+ });
+ await page.goto('/#epics');
+ for(let n=1;n<=2;n++){
+  await page.getByLabel('Epic title',{exact:true}).fill('Try again');
+  await page.getByLabel('Business outcome',{exact:true}).fill('One draft survives transport loss.');
+  await page.getByLabel('Success criteria (one per line)',{exact:true}).fill('Only one draft');
+  await page.getByRole('button',{name:'Create epic',exact:true}).click();
+  await expect.poll(()=>keys.length).toBe(n);
+  if(n===1)await page.reload();
+ }
+ expect(keys[0]).toBeTruthy();
+ expect(keys[1]).toBe(keys[0]);
+});

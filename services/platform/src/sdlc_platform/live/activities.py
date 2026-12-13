@@ -501,6 +501,15 @@ def live_test_author(request: dict) -> dict:
             **model_context(request["context"], candidate),
             "existing_paths": sorted(candidate),
             "immutable_test_paths": sorted(p for p in candidate if is_test(p, stack_id, ws_root)),
+            **(
+                {
+                    "criterion_guidance": "Write top-level tests named test_ac1_behavior, test_ac2_behavior, etc. "
+                    "Each number refers to one acceptance criterion. Assert the actual required behavior. "
+                    "Never fabricate evidence for human-only criteria."
+                }
+                if stack_id == PYTHON
+                else {}
+            ),
             "suggested_test_path": _unused_acceptance_test_path(
                 candidate,
                 repo_prof,
@@ -775,6 +784,10 @@ def live_tests(request: dict) -> dict:
                 item["collection_error"] = "One or more generated test files collected no tests."
                 # Keep the import/collection traceback: it is the cause, not an empty suite.
                 item["summary"] = (item.get("summary", "") + "\n" + item["collection_error"]).strip()
+    if request.get("independent_tests") and adapter(request["context"].get("profile", {})) == PYTHON:
+        from .criterion_results import annotate
+
+        annotate(request, evidence)
     return {"evidence": evidence, "focused": True} if focused else {"evidence": evidence}
 
 
