@@ -324,6 +324,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
             </article>
           </div>
 
+          {mode==='live' && summary?.revision_delivery && <RevisionDelivery report={summary.revision_delivery} partial={data.truncated} onOpen={onOpenRun}/>}
           {data.activity && <EngineeringAlerts activity={data.activity} limits={limits} onLimits={setLimits} onOpenRun={onOpenRun}/>}
           <div className="analytics-panels">
             <section className="panel">
@@ -716,4 +717,33 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
       )}
     </section>
   );
+}
+
+type DeliveryReport = {
+  counts: Record<string, number>;
+  missing: number;
+  rows: {repository:string; ticket:string; revision:number; origin:string;
+    attempts:{id:string; state:string; origin:string|null; pr:string|null}[]}[];
+};
+function RevisionDelivery({report,partial,onOpen}:{report:DeliveryReport;partial:boolean;onOpen?:(id:string)=>void}) {
+  const [limit,setLimit]=useState(20);
+  return <section className="panel" aria-label="Delivery by approved revision">
+    <h2>Delivery by approved revision</h2>
+    <p>{partial && <strong>Partial history. </strong>}{report.rows.length} revisions · {report.missing} attempts without a complete revision ID. Only attempts in this window count.</p>
+    <p>{['Studio','Manual','Mixed','Unknown','No merge'].map(k=>k+' '+(report.counts[k]||0)).join(' · ')}</p>
+    <p className="helper">Studio published the PR. Manual means an owner linked the merge. Neither proves the change was deployed.</p>
+    {report.rows.length>0 && <details><summary>Inspect revisions and attempts</summary>
+      <div className="analytics-table"><table aria-label="Revision history">
+        <thead><tr><th>Ticket</th><th>Merge origin</th><th>Automation history</th></tr></thead>
+        <tbody>{report.rows.slice(0,limit).map(r=><tr key={[r.repository,r.ticket,r.revision].join(':')}>
+          <th>{r.repository} · BL-{r.ticket.slice(0,8)} v{r.revision}</th><td>{r.origin}</td>
+          <td>{r.attempts.map(a=><div key={a.id}>
+            <button type="button" onClick={()=>onOpen?.(a.id)}>{a.state} · {a.id.slice(-8)}</button>
+            {a.pr?.startsWith('https://github.com/') && <a href={a.pr} rel="noreferrer" target="_blank"> {a.origin} PR #{a.pr.split('/').pop()}</a>}
+          </div>)}</td>
+        </tr>)}</tbody>
+      </table></div>
+      {limit<report.rows.length && <button onClick={()=>setLimit(limit+20)}>Show more revisions</button>}
+    </details>}
+  </section>;
 }

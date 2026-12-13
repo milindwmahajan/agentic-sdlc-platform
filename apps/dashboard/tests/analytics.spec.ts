@@ -5,6 +5,7 @@ function result(mode: string) {
     mode,
     generated_at: new Date().toISOString(),
     summary: {
+      revision_delivery:{counts:{Manual:1},missing:2,rows:[{repository:'owner/repo',ticket:'abcd1234',revision:1,origin:'Manual',attempts:[{id:'original',state:'needs_attention',origin:'Manual',pr:'https://github.com/owner/repo/pull/5'}]}]},
       runs_started: mode === 'live' ? 6 : 2,
       prs_opened: mode === 'live' ? 2 : 1,
       prs_merged: mode === 'live' ? 2 : 1,
@@ -147,6 +148,9 @@ test('analytics separates modes, scopes and windows in both themes with v2 drill
   await expect(page.getByRole('region', { name: 'Ticket delivery ledger' })).toContainText('[Search 01] Find tasks');
   await expect(page.getByRole('img', { name: 'Delivery stage counts' })).toContainText('Confirmed merges');
 
+  await page.getByText('Inspect revisions and attempts').click();
+  await expect(page.getByRole('table',{name:'Revision history'})).toContainText('needs_attention');
+  await expect(page.getByRole('link',{name:'Manual PR #5'})).toHaveAttribute('href','https://github.com/owner/repo/pull/5');
   // Switch funnel perspective and drill down into failure taxonomy
   await page.getByRole('button', { name: 'Tickets', exact: true }).click();
   await expect(page.getByRole('img', { name: 'Delivery stage counts' })).toContainText('Approved tickets');

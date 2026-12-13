@@ -176,6 +176,45 @@ def source(scope="active", limit=10000):
     return runs, [t[0] for t in tickets[:limit]], len(rows) > limit or len(tickets) > limit
 
 
+def revision_delivery(cohort):
+    """Count merged revisions by publication evidence within the selected attempt window."""
+    groups = defaultdict(list)
+    missing = 0
+    for r in cohort:
+        key = (r.get("repository"), r.get("backlog_item_id"), r.get("approved_revision"))
+        if not all(key):
+            missing += 1
+            continue
+        pr = (r.get("pr") or {}).get("url")
+        origin = None
+        if pr and r.get("state") in {"merged", "pr_merged"}:
+            if (r.get("pr_lifecycle") or {}).get("manual_pr"):
+                origin = "Manual"
+            elif any(e.get("state") == "pr_opened" for e in r.get("events") or []):
+                origin = "Studio"
+            else:
+                origin = "Unknown"
+        groups[key].append(
+            {"id": r["id"], "state": r.get("automation_state", r["state"]), "pr": pr, "origin": origin}
+        )
+    rows = []
+    counts = Counter()
+    for (repo, ticket, revision), attempts in groups.items():
+        origins = {a["origin"] for a in attempts if a["origin"]}
+        label = "Mixed" if len(origins) > 1 else next(iter(origins), "No merge")
+        counts[label] += 1
+        rows.append(
+            {
+                "repository": repo,
+                "ticket": ticket,
+                "revision": revision,
+                "attempts": attempts,
+                "origin": label,
+            }
+        )
+    return {"counts": dict(counts), "missing": missing, "rows": rows}
+
+
 def summarize(
     runs, tickets, mode="live", window="30d", now=None, *, budget_usd=1.0, repairs=2, idle_minutes=15
 ):
@@ -577,6 +616,7 @@ def summarize(
         "generated_at": now.isoformat(),
         "summary": {
             "runs_started": len(cohort),
+            "revision_delivery": revision_delivery(cohort) if mode == "live" else None,
             "prs_opened": len(prs) if mode == "live" else len(verified),
             "prs_merged": len(merged) if mode == "live" else runs_merged,
             "merge_rate": (len(merged & prs) / len(prs)) if mode == "live" and prs else None,
