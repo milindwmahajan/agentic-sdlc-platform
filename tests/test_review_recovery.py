@@ -261,3 +261,22 @@ def test_terminal_persist_replay_does_not_export_twice(monkeypatch):
     assert first and tracing.sync_snapshot_feedback(snapshot) == first
     client.update_run.assert_called_once()
     assert len(tracing._completed_exports) == 512
+
+
+def test_capacity_fixture_original_and_corrected_pair():
+    from sdlc_platform.live.repair_context import state_fixture_issues
+
+    path = "tests/test_capacity.py"
+    baseline = {"main.py": "app = FastAPI()"}
+    before = """monkeypatch.setattr(app.state, "task_store", store)
+monkeypatch.delattr(app.state, "task_store")
+patch.object(app.state, "task_store", store)"""
+    after = """def isolated():
+    original = app.state.task_store
+    try:
+        app.state.task_store = fresh()
+        yield
+    finally:
+        app.state.task_store = original"""
+    assert [i["line"] for i in state_fixture_issues({path: before}, baseline)] == [1, 2, 3]
+    assert not state_fixture_issues({path: after}, baseline)

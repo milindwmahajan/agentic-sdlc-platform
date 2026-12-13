@@ -1,0 +1,23 @@
+# Release history
+
+## Unreleased
+
+- ST-01 adds merge origin and automation history by approved ticket revision. Runs lists the latest 100 snapshots across modes. Use Analytics for broader history and keep incomplete identities separate.
+- ST-02 shows the limiting free space, status time and paid-work floor. The worker checks space again before model calls.
+- ST-03 adds a read-only release check. ST-04 adds a repeatable offline pilot suite. ST-05 records dated test counts in Actions run summaries.
+
+### Verify a local release
+
+Use a clean checkout with dashboard dependencies installed. Save a successful report before deployment and repeat afterward. Run from the repository root.
+
+    mkdir -p .artifacts
+    uv run python scripts/check_pilot_replays.py
+    uv run python scripts/verify_release.py > .artifacts/release-$(git rev-parse --short HEAD).json
+
+Inspect the exit code and report. A mismatch, missing component or unknown result leaves deployment unverified. Compare image IDs to the last known good report. Keep those images available. Check the Temporal replay job and run a free simulation before accepting the release. This checks installed application files and health. It cannot establish schema compatibility, provider availability or deployment outside local Compose.
+
+If a component differs, pause new work in its mode, let active work drain and redeploy affected services. For rollback use the saved compatible image IDs and repeat verification against that checkout. Never delete persistent volumes. GitHub checks do not certify a local deployment.
+
+## 2026-12-13 · 012cd39
+
+- Manual GitHub merge linking preserves the original automation outcome. Protected FastAPI fixture failures stop before paid repairs. Terminal trace suppression is local to the worker.
