@@ -1370,16 +1370,13 @@ def test_live_activities_and_worker_all_branches(monkeypatch: pytest.MonkeyPatch
     with pytest.raises(activities.ApplicationError, match="Reserved documentation"):
         activities.live_test_author({"context": good_ctx, "files": good_ctx["files"]})
 
+    manifests = {path: "pinned" for path in good_ctx["profile"]["manifest_hashes"]}
     good_ctx_no_doc = {**good_ctx, "files": {"src/task_tracker/a.py": "x=1\n"}}
+    staged_ctx = {**good_ctx_no_doc, "files": {**manifests, **good_ctx_no_doc["files"]}}
     with pytest.raises(activities.ApplicationError, match="approve a new run"):
         activities.live_preflight({"context": bad_ctx, "files": {}})
     monkeypatch.setattr(activities, "verify", lambda f, b, c, normalize=False: f)
-    assert (
-        activities.live_preflight({"context": good_ctx_no_doc, "files": {"src/task_tracker/a.py": "x=1\n"}})[
-            "issues"
-        ]
-        == []
-    )
+    assert activities.live_preflight({"context": staged_ctx, "files": staged_ctx["files"]})["issues"] == []
 
     # repair_feedback >40, live_repair bad policy/size, live_test_repair all paths
     with pytest.raises(GateError, match="Too many distinct"):
@@ -1490,13 +1487,13 @@ def test_live_activities_and_worker_all_branches(monkeypatch: pytest.MonkeyPatch
     # live_seal no changes & happy, live_tests bad image, live_review unknown kind / retrieval / criteria mismatch, live_publish & merge wrappers
     with pytest.raises(activities.ApplicationError, match="No changes produced"):
         activities.live_seal(
-            {"context": good_ctx_no_doc, "files": good_ctx_no_doc["files"], "run_id": "r1", "timestamp": "t"}
+            {"context": staged_ctx, "files": staged_ctx["files"], "run_id": "r1", "timestamp": "t"}
         )
     assert (
         activities.live_seal(
             {
-                "context": good_ctx_no_doc,
-                "files": {**good_ctx_no_doc["files"], "src/task_tracker/b.py": "y = 1\n"},
+                "context": staged_ctx,
+                "files": {**staged_ctx["files"], "src/task_tracker/b.py": "y = 1\n"},
                 "run_id": "r1",
                 "timestamp": "t",
             }

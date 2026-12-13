@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Studio checks outgoing model requests and candidate files for credential signatures, rejects added lint suppressions, and rechecks dependency manifests before formatting and committing.
+- Analytics suggests lower-cost models for a controlled trial when matched runs have complete pricing and verification evidence. Operator-selected models remain unchanged.
+- Added the offline Task Tracker 02 epic with five dependent tickets and a readiness test.
+
 - Newly materialized tickets include a short snapshot of sibling requirements and dependencies for compatibility review. New Python tests that close off query parameters or scan all routes receive advisory review hints. Existing test protections and approval gates still apply.
 - Analytics compares two local evaluation reports by suite and case IDs. The viewer distinguishes fixture runs, missing execution evidence and unknown costs.
 

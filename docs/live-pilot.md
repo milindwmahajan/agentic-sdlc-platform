@@ -543,3 +543,11 @@ and kept approval disabled until confirmation. Desktop and 390px mobile controls
 visually inspected. The run was then cancelled before implementation: no approval, no
 candidate PR, and no duplicate publication. The local API, live worker, and dashboard were
 rebuilt and deployed. The previously successful PR #2 remains open and untouched.
+
+## Before the next pilot
+
+The [Task Tracker 02 proposal](benchmarks/task-tracker-02.json) is an offline fixture pinned to the merged status workflow. It has no run authorization. On the pinned revision, confirm all 445 existing tests still pass before starting. Review the proposal and approve each plan separately. Record first-attempt passes out of five, assisted passes, all failed or retried calls, review findings and estimated spend by provider and role. Treat unpriced calls as unknown. Report the fresh ticket set separately from the first benchmark because the difficulty differs.
+
+A credential signature in generated files, or in the final outbound model request, stops the affected step. The outbound check also compares configured provider secrets of at least 16 characters. No matching value appears in the error. Inspect the source locally and rotate exposed credentials. The scanner uses patterns and can miss unfamiliar formats or flag example values. The execution checks preserve pinned manifest contents and reject new lint suppressions in generated code. They do not query vulnerability databases or replace either independent review.
+
+Under **Analytics → Model performance scorecard → Model routing recommendations**, a lower-cost candidate is shown only for matched roles with at least three distinct tickets, consistent model sets, complete call counts, known positive role costs and passing verification evidence. Comparisons use the selected time window, repository, ticket revision and base. A tie, a partial cohort or an unpriced role can leave the panel empty. Use the result to choose a controlled trial. The panel never changes the approved configuration.

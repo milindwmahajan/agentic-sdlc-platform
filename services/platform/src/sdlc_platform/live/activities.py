@@ -557,11 +557,20 @@ def live_test_author(request: dict) -> dict:
     return {"files": files, "usage": usage}
 
 
+def check_candidate(context, files):
+    """Recheck staged and recovered files, including changes not produced by apply_changes."""
+    validate_candidate_size(files, context["files"])
+    for path in context.get("profile", {}).get("manifest_hashes", {}):
+        if path not in files or files[path] != context["files"].get(path):
+            raise GateError("Dependency manifest changed in candidate. Keep approved dependencies unchanged.")
+
+
 @guarded
 def live_preflight(request: dict) -> dict:
     context = request["context"]
     if context["profile"] != profile() or context["image"] != image_id():
         raise GateError("Execution policy or image changed; approve a new run")
+    check_candidate(context, request["files"])
     try:
         files = verify(request["files"], context["files"], "preflight", normalize=True)
         issues = (
@@ -767,6 +776,7 @@ def live_test_repair(request: dict) -> dict:
 
 @guarded
 def live_seal(request: dict) -> dict:
+    check_candidate(request["context"], request["files"])
     with GitHub() as gh:
         gh.fresh(request["context"])
         changed = {p: c for p, c in request["files"].items() if request["context"]["files"].get(p) != c}
