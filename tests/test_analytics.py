@@ -579,3 +579,30 @@ def test_reference_price_declines_invalid_splits_and_handles_large_gemini_contex
     assert estimate_call(gemini) is None
     gemini["usage"]["provider_usage"] = {"cachedContentTokenCount": -1}
     assert estimate_call(gemini) is None
+
+
+def test_revision_delivery_origin_and_pilot_shape():
+    def attempt(i, origin=None, repo="a", rev=1):
+        return {
+            "id": str(i),
+            "repository": repo,
+            "backlog_item_id": str(i),
+            "approved_revision": rev,
+            "state": "pr_merged" if origin else "needs_attention",
+            "pr": {"url": "https://github.com/a/b/pull/1"} if origin else None,
+            "events": [{"state": "pr_opened"}] if origin == "Studio" else [],
+            "pr_lifecycle": {"manual_pr": True} if origin == "Manual" else {},
+        }
+
+    runs = [attempt(i, "Studio" if i < 7 else "Manual" if i < 9 else None) for i in range(16)]
+    runs.extend([attempt(i) for i in range(5)] + [{} for _ in range(8)])
+    result = analytics.revision_delivery(runs)
+    assert len(runs) == 29 and result["missing"] == 8
+    assert result["counts"] == {"Studio": 7, "Manual": 2, "No merge": 7}
+    assert result == analytics.revision_delivery(runs)
+    extra = [attempt(0, "Manual"), attempt(0, "Unknown", repo="b"), attempt(0, rev=2)]
+    assert analytics.revision_delivery([runs[0], *extra])["counts"] == {
+        "Mixed": 1,
+        "Unknown": 1,
+        "No merge": 1,
+    }
