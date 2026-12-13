@@ -117,10 +117,11 @@ test("blocked disk prevents live work and keeps simulation available", async ({p
   await page.route("**/v1/**", route => {
     const path = new URL(route.request().url()).pathname;
     return route.fulfill({json: path.endsWith("/live/status")
-      ? {ready:false, disk_status:"blocked", reason:"Less than 2 GiB free disk space."}
+      ? {ready:false, host_disk:{free_bytes:1610612736},runtime_disk:{free_bytes:8589934592},disk_status:"blocked", reason:"Less than 2 GiB free disk space."}
       : path === "/v1/runs" ? [] : {status:"ok"}});
   });
   await page.goto("/");
+  await expect(page.getByText(/1.5 GiB free · 2 GiB minimum/)).toBeVisible();
   await expect(page.getByRole("button",{name:"Check disk space"})).toBeVisible();
   await expect(page.getByRole("button",{name:"+ Live pilot run",exact:true})).toBeDisabled();
   await expect(page.getByRole("button",{name:"+ Free simulation",exact:true})).toBeEnabled();

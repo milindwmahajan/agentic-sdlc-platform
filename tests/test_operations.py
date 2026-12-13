@@ -84,3 +84,17 @@ def test_host_disk_blocks_even_if_docker_vm_has_space(monkeypatch):
     )
     with pytest.raises(GateError, match="free disk"):
         operations.require_disk()
+
+
+def test_disk_boundary_and_recheck(monkeypatch):
+    free = operations.MIN_FREE_BYTES
+    monkeypatch.delenv("SDLC_HOST_DISK_PROBE", raising=False)
+    monkeypatch.setattr(
+        operations.shutil, "disk_usage", lambda path: SimpleNamespace(total=10**11, free=free)
+    )
+    assert operations.require_disk()["status"] == "warning"
+    free += 1
+    assert operations.require_disk()["status"] == "warning"
+    free -= 2
+    with pytest.raises(operations.GateError):
+        operations.require_disk()

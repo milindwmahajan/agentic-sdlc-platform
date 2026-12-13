@@ -283,7 +283,7 @@ function App() {
     finally {setBusy(false);}
   }
   const [issueNumber, setIssueNumber] = useState("");
-  const [liveStatus, setLiveStatus] = useState<{ready:boolean;reason:string;diskStatus?:string;executionLimit?:number;planApprovalMode?:PlanApprovalMode}>({
+  const [liveStatus, setLiveStatus] = useState<{ready:boolean;reason:string;freeGiB?:number;checkedAt?:string;diskStatus?:string;executionLimit?:number;planApprovalMode?:PlanApprovalMode}>({
     ready: false, reason: "Checking live runner configuration…",
   });
   const usesRepositoryApproval = Boolean(issueNumber) || planApprovalMode === "repository_default";
@@ -348,6 +348,9 @@ function App() {
         if (!stopped) setLiveStatus({
           ready: live.ready === true,
           diskStatus: live.disk_status,
+          checkedAt: new Date().toLocaleTimeString(),
+          freeGiB: [live.host_disk?.free_bytes,live.runtime_disk?.free_bytes].filter(Number.isFinite)
+            .map(n=>n/2**30).sort((a,b)=>a-b)[0],
           executionLimit: live.execution_limit,
           reason: live.reason || (live.ready ? "Live runner configured" : "Live execution is not configured"),
           planApprovalMode: live.plan_approval_mode === "auto_when_clear" || live.plan_approval_mode === "manual"
@@ -542,7 +545,7 @@ function App() {
     }
   }
   return (
-    <DiskBlocked.Provider value={liveStatus.diskStatus === "blocked"}>
+    <DiskBlocked.Provider value={liveStatus.diskStatus === "blocked" || (workspace === "epics" && (!online || !liveStatus.ready))}>
     <div className={"shell" + (sidebarOpen ? "" : " sidebar-collapsed")}>
       <aside id="app-sidebar" hidden={!sidebarOpen}>
         <a className="brand" href="/">
@@ -618,6 +621,11 @@ function App() {
             <span>{liveStatus.diskStatus === "blocked" ? liveStatus.reason : "Less than 5 GiB free. Builds and paid calls stop below 2 GiB."}</span>
             {workspace !== "health" && <button onClick={()=>navigate("health")}>Check disk space</button>}
           </div>}
+        {["runs","epics","health"].includes(workspace) && liveStatus.checkedAt && <p className="helper" aria-label="Paid work readiness">
+          {online && liveStatus.ready && liveStatus.diskStatus!=="blocked" ? "Runner configured" : "Paid work unavailable"}
+          {" · "}{liveStatus.freeGiB===undefined?"Free space unknown":Math.floor(liveStatus.freeGiB*100)/100+" GiB free"} · 2 GiB minimum · Status read {liveStatus.checkedAt}
+          {!online?" · Offline, status may be stale":!liveStatus.ready?" · "+liveStatus.reason:""}
+        </p>}
         {showGuide && (
           <GettingStarted
             liveReady={liveStatus.ready}
