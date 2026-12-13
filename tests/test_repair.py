@@ -283,3 +283,21 @@ def test_successful_focus_runs_full_suite_before_advancing(monkeypatch, regressi
     else:
         assert asyncio.run(result) == {"src/app.py": "fixed"}
     assert tests_run == [None, "unit_tests", None]
+
+
+def test_checked_candidate_attaches_observed_test_results(repair_setup, monkeypatch):
+    request, _ = repair_setup
+    request["context"]["criteria"] = ["capacity"]
+    request.update(candidate="sha", independent_tests=request["protected_tests"])
+    unit = {
+        "kind": "unit_tests",
+        "candidate": "sha",
+        "status": "passed",
+        "tests": 1,
+        "criterion_cases": [
+            {"module": "tests.test_acceptance", "test": "test_ac1_capacity", "status": "passed"}
+        ],
+    }
+    monkeypatch.setattr(activities, "verify", lambda *args: [unit])
+    monkeypatch.setattr(activities, "new_tests_collected", lambda *args: True)
+    assert activities.live_tests.__wrapped__(request)["evidence"][0]["criterion_shadow_pass"]

@@ -33,6 +33,7 @@ type Evidence = {
   tests: number | null;
   summary: string;
   candidate: string;
+  criteria_results?: {id:string;status:string;cases:{test:string;module:string;status:string}[]}[];
   findings?: string[];
   advisories?: string[];
   criteria?: string[];
@@ -1059,6 +1060,14 @@ function App() {
                   <div className="panel">
                     <div className="section-title">
                       <h2>Verification evidence</h2>
+                      {isLive && run.evidence.filter(e=>e.kind==='unit_tests' && e.candidate===run.candidate && e.criteria_results?.length).map(e=>
+                        <details key={e.kind}><summary>Acceptance criteria · independent tests</summary>
+                          <p>Observed for {e.candidate}. Inspect assertions before accepting. Missing checks require review.</p>
+                          {e.criteria_results!.map((c,i)=><div key={c.id}>
+                            <strong>{c.id} · {c.status}</strong> {run.criteria[i]}
+                            {c.cases.map((x,j)=><p className="helper" key={j}>{x.module} · {x.test} · {x.status}</p>)}
+                          </div>)}
+                        </details>)}
                       <span>{isLive ? "Candidate-bound execution and review results" : "Fixture results, not real tests"}</span>
                     </div>
                     <div className="evidence-grid">

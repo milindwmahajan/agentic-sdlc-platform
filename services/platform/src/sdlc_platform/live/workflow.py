@@ -655,6 +655,8 @@ class LiveWorkflow:
                 "verifying",
                 "Running lint, new tests, and the unchanged baseline suite in a credential-free, offline container.",
             )
+            if workflow.patched("independent-evidence-v1"):
+                args["independent_tests"] = independent_tests
             tests = await self.operation("live_tests", args)
             self.s["evidence"] = tests["evidence"]
             if any(e["status"] != "passed" for e in tests["evidence"]):
@@ -724,6 +726,8 @@ class LiveWorkflow:
                     "verifying",
                     "Re-running lint, new tests, and baseline suite after code-review repair.",
                 )
+                if workflow.patched("independent-evidence-v1"):
+                    args["independent_tests"] = independent_tests
                 tests = await self.operation("live_tests", args)
                 self.s["evidence"] = tests["evidence"]
                 if any(e["status"] != "passed" for e in tests["evidence"]):
