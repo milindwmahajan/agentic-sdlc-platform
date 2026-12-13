@@ -242,3 +242,20 @@ def test_approved_version_remains_immutable_after_revocation():
         ).fetchone()[0]
         assert snapshot["approved_revision"] == 1 and snapshot["approved_digest"] == i["content_digest"]
         assert snapshot["state"] == "approved"
+
+
+def test_direct_handoff_rejects_changed_plan_policy_and_pins_current_policy():
+    from sdlc_platform.repositories.context import scope
+
+    item = approved()
+    profile = {"repository": "o/r", "plan_approval_mode": "auto_when_clear"}
+    with scope(profile):
+        with pytest.raises(store.Conflict, match="Plan approval policy changed"):
+            store.handoff(item["id"], 1, "manual")
+        assert store.get(item["id"])["state"] == "approved"
+        result = store.handoff(item["id"], 1, "auto_when_clear")
+    with connection() as conn:
+        saved = conn.execute(
+            "SELECT repository_profile FROM ticket_intakes WHERE id=%s", (result["id"],)
+        ).fetchone()
+    assert saved == (profile,)

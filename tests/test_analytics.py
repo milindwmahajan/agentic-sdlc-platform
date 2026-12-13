@@ -1,5 +1,5 @@
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -58,6 +58,18 @@ def test_modes_deduplicated_merges_and_intervals():
     sim = analytics.summarize([r, simulation], [], mode="simulation", now=NOW)
     assert sim["telemetry"] == [] and sim["completed_call_accounting"] == 0
     assert sim["funnel"][-1] == {"label": "Demos completed", "count": 1}
+
+
+@pytest.mark.parametrize("minutes", [5, 10, 15, 30, 60])
+def test_minute_window_includes_exact_start_and_excludes_older_runs(minutes):
+    start = NOW - timedelta(minutes=minutes)
+    runs = []
+    for instant in (start - timedelta(seconds=1), start, NOW, NOW + timedelta(seconds=1)):
+        run = sample()
+        run["events"][0]["timestamp"] = instant.isoformat()
+        runs.append(run)
+    report = analytics.summarize(runs, [], now=NOW, window=f"{minutes}m")
+    assert report["funnel"][1]["count"] == 2
 
 
 def test_windows_unknown_dates_empty_and_stale_evidence():
@@ -229,10 +241,6 @@ def test_postgres_active_all_scoping_and_readiness(monkeypatch):
 
 def test_v2_analytics_taxonomy_economics_scorecard_trends_and_ledger():
     assert analytics._percentile([], 0.9) is None
-    assert analytics._estimate_cost_usd("unknown-local", 100, 50, 150) is None
-    assert analytics._estimate_cost_usd("gpt-5.4", 0, 0, 1000) == 0.0056
-    assert analytics._estimate_cost_usd("gpt-5.4", 0, 0, 0) is None
-
     merged_run = {
         **sample(),
         "id": "r-merged",
@@ -334,8 +342,240 @@ def test_v2_analytics_taxonomy_economics_scorecard_trends_and_ledger():
     assert econ["productive_tokens"] == 1500
     assert econ["in_progress_tokens"] == 2000
     assert econ["failed_or_abandoned_tokens"] == 5000
-    assert econ["estimated_total_cost_usd"] is not None
+    assert econ["estimated_total_cost_usd"] is None
+    assert econ["priced_subtotal_usd"] > 0 and econ["estimated_cost_per_merged_pr_usd"] is None
     assert len(out["model_scorecard"]) == 3
     assert [d["date"] for d in out["daily_trends"]] == ["2026-11-30", "2026-12-01", "2026-12-02"]
     top_ledger = next(row for row in out["delivery_ledger"] if row["latest_run_id"] == "r-merged")
     assert top_ledger["attempts"] == 2 and top_ledger["merged"] is True and top_ledger["pr_number"] == 9
+
+
+def test_recent_activity_includes_older_runs_and_thresholds():
+    r = sample()
+    r.update(
+        state="needs_attention",
+        events=[
+            {"timestamp": (NOW - timedelta(minutes=20)).isoformat(), "state": "repairing"},
+            {"timestamp": (NOW - timedelta(minutes=2)).isoformat(), "state": "repairing"},
+            {
+                "timestamp": NOW.isoformat(),
+                "state": "needs_attention",
+                "message": "Review blocked publication",
+            },
+        ],
+        model_usage=[
+            {
+                "provider": "openai",
+                "model": "gpt-6.2-sol",
+                "usage": {"input_tokens": 0, "total_tokens": 1000000, "output_tokens": 1000000},
+            }
+        ],
+    )
+    stalled = {**r, "id": "idle", "state": "verifying", "events": [r["events"][0]]}
+    report = analytics.summarize([r, stalled], [], now=NOW, window="5m")
+    activity = report["activity"]
+    assert report["summary"]["runs_started"] == 0
+    assert {a["category"] for a in activity["alerts"]} == {
+        "repair",
+        "blocked",
+        "retry limit",
+        "delay",
+        "budget",
+    }
+    assert activity["event_count"] == 2
+    assert len(activity["bins"]) == 5
+    assert sum(b["blocked"] for b in activity["bins"]) == 1
+    assert sum(b["repair"] for b in activity["bins"]) == 1
+
+
+def test_repair_estimate_requires_coverage_and_includes_unsuccessful_runs():
+    r = sample()
+    r.update(
+        spent=1,
+        reserved=0,
+        model_usage=[
+            {
+                "provider": "openai",
+                "model": "gpt-6.2-sol",
+                "usage": {"output_tokens": 0, "total_tokens": 1000000, "input_tokens": 1000000},
+            }
+        ],
+    )
+    for event, state in zip(
+        r["events"], ["implementing", "repairing", "verifying", "publishing", "pr_opened"], strict=True
+    ):
+        event["state"] = state
+    failed = {**r, "id": "failed", "state": "needs_attention", "events": r["events"][:3]}
+    result = analytics.summarize([r, failed], [], now=NOW)["repair_outcomes"]
+    assert result["estimated_usd_per_fix"] == 8
+    assert result["median_seconds"] == 180
+    assert result["by_attempts"] == [{"attempts": 1, "runs": 2, "passed": 1, "stopped": 1}]
+    failed["spent"] = 2
+    assert analytics.summarize([r, failed], [], now=NOW)["repair_outcomes"]["estimated_usd_per_fix"] is None
+
+
+def test_model_comparison_requires_matching_role_ticket_revision_and_base():
+    first = {**sample(), "backlog_item_id": "ticket", "approved_revision": 1, "base": "commit"}
+    second = deepcopy(first)
+    second.update(id="second")
+    second["model_usage"][0]["model"] = "another"
+    different = {**second, "base": "new"}
+    assert not analytics.summarize([first, different], [], now=NOW)["matched_tasks"]
+    result = analytics.summarize([first, second], [], now=NOW)
+    assert {row["model"] for row in result["matched_tasks"]} == {"test", "another"}
+    assert result["activity"]["limits"]["repairs"] == 2
+
+
+def test_reference_prices_match_model_version_cache_and_reported_split():
+    from sdlc_platform.analytics_pricing import estimate_call
+
+    usage = {
+        "total_tokens": 1000,
+        "input_tokens": 900,
+        "output_tokens": 100,
+        "provider_usage": {"prompt_tokens_details": {"cached_tokens": 800}},
+    }
+    record = {"model": "gpt-5.4-2026-03-05", "provider": "openai", "usage": usage}
+    assert estimate_call(record) == pytest.approx((100 * 2.5 + 800 * 0.25 + 100 * 15) / 1e6)
+    assert estimate_call({**record, "model": "gpt-5.4-pro"}) is None
+    assert estimate_call({**record, "provider": "openai_compatible"}) is None
+    assert estimate_call({**record, "usage": {"total_tokens": 1000}}) is None
+    assert estimate_call({**record, "usage": {**usage, "total_tokens": 999}}) is None
+    assert estimate_call(
+        {"model": "claude-opus-4-6", "provider": "anthropic", "usage": {**usage, "provider_usage": {}}}
+    ) == pytest.approx(0.007)
+    assert estimate_call(
+        {
+            "model": "gemini-3.5-flash-lite",
+            "provider": "gemini",
+            "usage": {
+                "input_tokens": 100,
+                "output_tokens": 60,
+                "total_tokens": 200,
+                "provider_usage": {"thoughtsTokenCount": 40},
+            },
+        }
+    ) == pytest.approx(0.00028)
+
+
+def test_review_repair_counts_and_recent_pr_blocker():
+    run = sample()
+    run["events"][1]["state"] = "repairing"
+    run["pr_lifecycle"] = {
+        "state": "pr_open_clean",
+        "blocker_history": [{"state": "pr_conflicted", "at": NOW.isoformat()}],
+    }
+    short = analytics.summarize([run], [], window="5m", now=NOW)
+    assert [a["category"] for a in short["activity"]["alerts"]] == ["blocked"]
+    report = analytics.summarize([run], [], now=NOW)
+    assert report["quality"]["first_pass"] == 0
+    assert (
+        report["delivery_ledger"][0]["history"][0]["repairs"] == report["delivery_ledger"][0]["repairs"] == 1
+    )
+
+
+@pytest.mark.parametrize("invalid", ["skipped", "duplicate", "old-candidate"])
+def test_verified_pr_funnel_matches_publication_gate(invalid):
+    from sdlc_platform.live.policy import verify_evidence, with_pr_verification
+
+    run = sample()
+    evidence = run["evidence"]
+    evidence.extend(
+        {"kind": kind, "candidate": "sha", "status": "passed"}
+        for kind in ("lint", "security_review", "code_review")
+    )
+    assert verify_evidence(evidence, "sha")
+    assert analytics.summarize([run], [], now=NOW)["summary"]["prs_opened"] == 1
+    assert with_pr_verification(run)["local_verification"]["tests"] == 6
+    if invalid == "skipped":
+        evidence[0]["skipped"] = 1
+    elif invalid == "duplicate":
+        evidence.append(evidence[0].copy())
+    else:
+        evidence[0]["candidate"] = "old"
+    assert not with_pr_verification(run)["local_verification"]["verified"]
+    assert with_pr_verification(run)["local_verification"]["passed_checks"] == 4
+    assert analytics.summarize([run], [], now=NOW)["summary"]["prs_opened"] == 0
+
+
+def test_live_analytics_stage_age_and_pr_blocker_deduplication():
+    now = NOW.isoformat()
+    started = (NOW - timedelta(minutes=1)).isoformat()
+    observed = sample()
+    observed.update(
+        state="pr_behind_base",
+        events=[{"state": "pr_opened", "timestamp": started}],
+        pr_lifecycle={"state": "pr_behind_base", "state_since": now, "checked_at": now},
+    )
+    recorded = {
+        **observed,
+        "id": "recorded",
+        "state": "pr_conflicted",
+        "events": [{"state": "pr_conflicted", "timestamp": now}],
+        "pr_lifecycle": {"state": "pr_conflicted", "state_since": now, "checked_at": now},
+    }
+    report = analytics.summarize([observed, recorded], [], now=NOW)
+    assert [row["seconds"] for row in report["stage_queue"]] == [0, 0]
+    assert report["activity"]["event_count"] == 3
+    assert sorted(alert["run_id"] for alert in report["activity"]["alerts"]) == ["r", "recorded"]
+    assert analytics.diagnostic_timings([], NOW, NOW) == []
+
+
+def test_matched_cost_and_ledger_keep_stable_ticket_identity():
+    first = {
+        **sample(),
+        "title": "Same title",
+        "backlog_item_id": "ticket",
+        "approved_revision": 1,
+        "base": "commit",
+        "reserved": 0,
+    }
+    first["model_usage"] = [
+        {
+            "role": "planner",
+            "provider": "openai",
+            "model": "gpt-4.1",
+            "usage": {"input_tokens": 1000, "output_tokens": 1000, "total_tokens": 2000},
+        }
+    ]
+    second = deepcopy(first)
+    second.update(id="retry", pr=None, state="verifying")
+    second["events"] = [{"state": "verifying", "timestamp": NOW.isoformat()}]
+    second["model_usage"][0]["model"] = "gpt-4.1-mini"
+    unlinked = {
+        **second,
+        "id": "unrelated",
+        "backlog_item_id": None,
+        "ticket": {"provider": "jira", "external_id": "shared-external-id"},
+    }
+    external_retry = {**unlinked, "id": "external-retry"}
+    manual = {**unlinked, "id": "standalone", "ticket": None}
+    report = analytics.summarize([first, second, unlinked, external_retry, manual], [], now=NOW)
+    assert {row["model"]: row["cost"] for row in report["matched_tasks"]} == {
+        "gpt-4.1": 0.01,
+        "gpt-4.1-mini": 0.002,
+    }
+    ledger = {row["latest_run_id"]: row for row in report["delivery_ledger"]}
+    assert ledger["retry"]["attempts"] == 2 and ledger["retry"]["pr_url"] is None
+    assert ledger["external-retry"]["attempts"] == 2
+    assert ledger["standalone"]["attempts"] == 1
+
+
+def test_reference_price_declines_invalid_splits_and_handles_large_gemini_context():
+    from sdlc_platform.analytics_pricing import estimate_call
+
+    gemini = {
+        "provider": "gemini",
+        "model": "gemini-2.5-pro",
+        "usage": {
+            "input_tokens": 200001,
+            "output_tokens": 100,
+            "total_tokens": 200101,
+            "provider_usage": {"thoughtsTokenCount": 0},
+        },
+    }
+    assert estimate_call(gemini) == pytest.approx((200001 * 2.5 + 100 * 15) / 1e6)
+    gemini["usage"]["provider_usage"]["thoughtsTokenCount"] = "unknown"
+    assert estimate_call(gemini) is None
+    gemini["usage"]["provider_usage"] = {"cachedContentTokenCount": -1}
+    assert estimate_call(gemini) is None

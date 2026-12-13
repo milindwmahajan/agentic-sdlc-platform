@@ -138,7 +138,11 @@ def overview(c):
         r = dict(run)
         if observation and not observation.get("error") and r["state"] in {"pr_opened", "merged"}:
             r["state"] = observation["state"]
-            r["pr_lifecycle"] = {k: v for k, v in observation.items() if k != "checked_at"}
+            r["pr_lifecycle"] = {
+                k: v
+                for k, v in observation.items()
+                if k not in {"checked_at", "state_since", "last_observed_state", "blocker_history"}
+            }
         runs.append(r)
     pending = {
         r[0]

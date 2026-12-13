@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Annotated
 
@@ -183,25 +184,58 @@ def content_digest(files: dict) -> str:
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
-def verify_evidence(evidence: list[dict], candidate: str) -> bool:
-    expected = {"code_review", "security_review", "unit_tests", "regression_tests", "lint"}
+REQUIRED_EVIDENCE = frozenset({"code_review", "security_review", "unit_tests", "regression_tests", "lint"})
+
+
+def _passed_check(item: dict, candidate: str) -> bool:
     return (
-        len(evidence) == len(expected)
-        and {e["kind"] for e in evidence} == expected
-        and all(
-            e["candidate"] == candidate
-            and e["status"] == "passed"
-            and not e.get("findings")
-            and (
-                not e["kind"].endswith("tests")
-                or (
-                    e.get("tests", 0) > 0
-                    and all(e.get(key, 0) == 0 for key in ("failures", "errors", "skipped"))
-                )
+        item.get("candidate") == candidate
+        and item.get("status") == "passed"
+        and not item.get("findings")
+        and (
+            item.get("kind") not in {"unit_tests", "regression_tests"}
+            or (
+                type(item.get("tests")) is int
+                and item["tests"] > 0
+                and all(item.get(key, 0) == 0 for key in ("failures", "errors", "skipped"))
             )
-            for e in evidence
         )
     )
+
+
+def verify_evidence(evidence: list[dict], candidate: str | None) -> bool:
+    return (
+        bool(candidate)
+        and len(evidence) == len(REQUIRED_EVIDENCE)
+        and {e.get("kind") for e in evidence} == REQUIRED_EVIDENCE
+        and all(_passed_check(e, candidate) for e in evidence)
+    )
+
+
+def with_pr_verification(run: dict) -> dict:
+    candidate = run.get("candidate")
+    if not run.get("pr") or not candidate:
+        return run
+    evidence = run.get("evidence") or []
+    counts = Counter(item.get("kind") for item in evidence)
+    checks = [
+        item
+        for item in evidence
+        if item.get("kind") in REQUIRED_EVIDENCE
+        and counts[item["kind"]] == 1
+        and _passed_check(item, candidate)
+    ]
+    return {
+        **run,
+        "local_verification": {
+            "candidate": candidate,
+            "verified": verify_evidence(evidence, candidate),
+            "passed_checks": len(checks),
+            "required_checks": len(REQUIRED_EVIDENCE),
+            "tests": sum(e["tests"] for e in checks if e["kind"] in {"unit_tests", "regression_tests"}),
+            "advisories": sum(len(e.get("advisories") or []) for e in checks),
+        },
+    }
 
 
 def new_tests_collected(files: dict, baseline: dict, evidence: list[dict]) -> bool:

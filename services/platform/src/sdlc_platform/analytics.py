@@ -3,29 +3,18 @@
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from statistics import mean, median
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
+from .analytics_alerts import activity_report
+from .analytics_pricing import estimate_call
+from .live.policy import verify_evidence, with_pr_verification
 from .repositories.context import selected
 from .repositories.models import PILOT
 from .storage import connection
 
 router = APIRouter(prefix="/v1")
-
-_MODEL_PRICES_PER_M: tuple[tuple[str, tuple[float, float]], ...] = (
-    ("gpt-5.4", (2.50, 15.00)),
-    ("gpt-4.1-mini", (0.40, 1.60)),
-    ("gpt-4o-mini", (0.40, 1.60)),
-    ("gpt-4.1", (2.00, 8.00)),
-    ("claude-opus-4", (15.00, 75.00)),
-    ("claude-sonnet-4", (3.00, 15.00)),
-    ("claude-haiku", (0.80, 4.00)),
-    ("gemini-2.5-pro", (1.25, 10.00)),
-    ("gemini-2.5-flash", (0.15, 0.60)),
-    ("gemini-3.5-flash", (0.15, 0.60)),
-    ("gemini-2.0-flash", (0.15, 0.60)),
-)
 
 _STAGE_DEFINITIONS: tuple[tuple[str, str], ...] = (
     ("agent_build", "Agent: Plan & Build"),
@@ -57,25 +46,14 @@ def _valid_token_int(value) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
-def _estimate_cost_usd(model: str, input_tokens: int, output_tokens: int, total_tokens: int) -> float | None:
-    lowered = (model or "").lower()
-    rates = next((r for prefix, r in _MODEL_PRICES_PER_M if prefix in lowered), None)
-    if rates is None:
-        return None
-    in_rate, out_rate = rates
-    if input_tokens or output_tokens:
-        return round((input_tokens * in_rate + output_tokens * out_rate) / 1_000_000, 4)
-    if total_tokens > 0:
-        return round(total_tokens * (in_rate * 0.75 + out_rate * 0.25) / 1_000_000, 4)
-    return None
-
-
 def _percentile(values: list[float], pct: float) -> float | None:
     if not values:
         return None
     ordered = sorted(values)
-    idx = min(len(ordered) - 1, max(0, round((len(ordered) - 1) * pct)))
-    return ordered[idx]
+    position = (len(ordered) - 1) * pct
+    low = int(position)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
 def _classify_stop_reason(run: dict) -> tuple[str, str] | None:
@@ -114,7 +92,7 @@ def _classify_stop_reason(run: dict) -> tuple[str, str] | None:
 def _accumulate_cost(current: float | None, added: float | None) -> float | None:
     if added is None:
         return current
-    return round((current or 0.0) + added, 4)
+    return (current or 0.0) + added
 
 
 def timestamp(value):
@@ -157,9 +135,15 @@ def source(scope="active", limit=10000):
     return runs, [t[0] for t in tickets[:limit]], len(rows) > limit or len(tickets) > limit
 
 
-def summarize(runs, tickets, mode="live", window="30d", now=None):
+def summarize(
+    runs, tickets, mode="live", window="30d", now=None, *, budget_usd=1.0, repairs=2, idle_minutes=15
+):
     now = now or datetime.now(UTC)
-    since = None if window == "all" else now - timedelta(days=int(window[:-1]))
+    since = None
+    if window != "all":
+        amount = int(window[:-1])
+        duration = timedelta(minutes=amount) if window.endswith("m") else timedelta(days=amount)
+        since = now - duration
 
     def inside(value):
         return value is not None and value <= now and (since is None or value >= since)
@@ -188,22 +172,7 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
     )
 
     def verified_pr(r):
-        evidence = r.get("evidence", [])
-        required = {"lint", "unit_tests", "regression_tests", "code_review", "security_review"}
-        return (
-            bool(r.get("candidate"))
-            and required.issubset({e.get("kind") for e in evidence})
-            and all(
-                e.get("status") == "passed"
-                and e.get("candidate") == r["candidate"]
-                and not e.get("findings")
-                and (
-                    not e.get("kind", "").endswith("tests")
-                    or (isinstance(e.get("tests"), int) and e["tests"] > 0)
-                )
-                for e in evidence
-            )
-        )
+        return verify_evidence(r.get("evidence") or [], r.get("candidate"))
 
     prs = {r["pr"]["url"] for r in cohort if (r.get("pr") or {}).get("url") and verified_pr(r)}
     merged = {
@@ -227,17 +196,51 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
             "input_tokens": 0,
             "output_tokens": 0,
             "unreported_calls": 0,
+            "priced_calls": 0,
             "estimated_cost_usd": None,
         }
     )
+    matched_tasks = defaultdict(dict)
     model_cards: dict[tuple[str, str], dict] = {}
     calls = unconfirmed = 0
     total_in = total_out = total_tok = productive_tok = failed_tok = in_progress_tok = 0
     total_cost: float | None = None
     daily: dict[str, dict] = {}
-    ledger: dict[str, dict] = {}
+    ledger: dict[tuple, dict] = {}
+    stage_queue = []
+    priced_total = expected_total = 0
+    repair_counts = {}
+    repair_seconds = []
+    repair_groups = defaultdict(lambda: {"runs": 0, "passed": 0, "stopped": 0})
+    repair_cost = 0.0
+    repair_pricing_complete = True
     for r in cohort:
         events = r.get("events", [])
+        state = r.get("state")
+        if events and (state in _EVENT_BUCKETS or state in {"queued", "needs_attention"}):
+            latest = events[-1]
+            observation = r.get("pr_lifecycle") or {}
+            if (
+                observation.get("state") == state
+                and not observation.get("error")
+                and latest.get("state") != state
+            ):
+                latest = {
+                    "state": state,
+                    "timestamp": observation.get("state_since") or observation.get("checked_at"),
+                    "message": "Latest observed PR status",
+                }
+            changed = timestamp(latest.get("timestamp"))
+            if changed and changed <= now and latest.get("state") == state:
+                stage_queue.append(
+                    {
+                        "id": r["id"],
+                        "title": r.get("title") or r["id"],
+                        "state": state,
+                        "seconds": (now - changed).total_seconds(),
+                        "message": latest.get("message") or "",
+                    }
+                )
         end_merge = timestamp((r.get("pr_lifecycle") or {}).get("merged_at"))
         totals = Counter()
         stage_totals = Counter()
@@ -298,6 +301,7 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
         is_stopped = r.get("state") in {"needs_attention", "cancelled", "expired", "pr_closed_unmerged"}
         run_tokens = 0
         run_cost: float | None = None
+        priced_calls = 0
         if mode == "live":
             calls += r.get("spent", 0) + r.get("discussion_spent", 0)
             unconfirmed += r.get("reserved", 0)
@@ -328,6 +332,35 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
                     card["merged"].add(r["id"])
                 elif is_stopped:
                     card["failed"].add(r["id"])
+                match = None
+                if (
+                    r.get("backlog_item_id")
+                    and r.get("approved_revision")
+                    and isinstance(r.get("base"), str)
+                    and r["base"]
+                ):
+                    task = (
+                        r.get("repository") or PILOT,
+                        r["backlog_item_id"],
+                        r["approved_revision"],
+                        r["base"],
+                        role,
+                    )
+                    match = matched_tasks[task].setdefault(
+                        (provider, model_name),
+                        {
+                            "runs": set(),
+                            "verified": set(),
+                            "calls": 0,
+                            "priced": 0,
+                            "cost": 0.0,
+                            "title": r.get("title") or r["backlog_item_id"],
+                        },
+                    )
+                    match["runs"].add(r["id"])
+                    match["calls"] += 1
+                    if is_verified:
+                        match["verified"].add(r["id"])
                 usage = record.get("usage") or {}
                 tokens = usage.get("total_tokens")
                 if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
@@ -346,7 +379,14 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
                         failed_tok += tokens
                     else:
                         in_progress_tok += tokens
-                    est = _estimate_cost_usd(model_name, in_tok, out_tok, tokens)
+                    est = estimate_call(record)
+                    if est is not None:
+                        if match is not None:
+                            match["priced"] += 1
+                            match["cost"] += est
+                        card["priced"] = card.get("priced", 0) + 1
+                        priced_calls += 1
+                        value["priced_calls"] += 1
                     value["estimated_cost_usd"] = _accumulate_cost(value["estimated_cost_usd"], est)
                     card["reported_tokens"] += tokens
                     card["estimated_cost_usd"] = _accumulate_cost(card["estimated_cost_usd"], est)
@@ -354,6 +394,39 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
                     run_cost = _accumulate_cost(run_cost, est)
                 else:
                     value["unreported_calls"] += 1
+        repair_events = [event for event in events if event.get("state") == "repairing"]
+        count = max(len(repair_events), r.get("cycle", 0))
+        repair_counts[id(r)] = count
+        accounted = max(
+            len(r.get("model_usage", [])), r.get("spent", 0) + r.get("discussion_spent", 0)
+        ) + r.get("reserved", 0)
+        if mode == "live":
+            expected_total += accounted
+            priced_total += priced_calls
+        if count and mode == "live":
+            depth = count
+            group = repair_groups[depth]
+            group["runs"] += 1
+            start = timestamp(repair_events[0].get("timestamp")) if repair_events else None
+            last_repair = timestamp(repair_events[-1].get("timestamp")) if repair_events else None
+            published = next(
+                (
+                    dt
+                    for e in events
+                    if e.get("state") == "publishing"
+                    and (dt := timestamp(e.get("timestamp")))
+                    and last_repair
+                    and last_repair <= dt <= now
+                ),
+                None,
+            )
+            if published and start and start <= published:
+                repair_seconds.append((published - start).total_seconds())
+                group["passed"] += 1
+            elif is_stopped:
+                group["stopped"] += 1
+            repair_cost += run_cost or 0
+            repair_pricing_complete &= bool(accounted and accounted == priced_calls and not r.get("reserved"))
         start_dt = run_starts[id(r)]
         if start_dt:
             day_key = start_dt.astimezone(UTC).strftime("%Y-%m-%d")
@@ -373,16 +446,21 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
             bucket_day["prs_merged"] += 1 if is_merged_run else 0
             bucket_day["failed"] += 1 if is_stopped else 0
             bucket_day["tokens"] += run_tokens
-        ledger_key = (
-            r.get("backlog_item_id")
-            or (r.get("pr") or {}).get("url")
-            or (r.get("title") or r.get("id")).strip().lower()
-        )
+        ticket = r.get("ticket") or {}
+        repo = r.get("repository") or PILOT
+        if item_id := r.get("backlog_item_id") or ticket.get("backlog_item_id"):
+            ledger_key = (repo, "backlog", item_id)
+        elif ticket.get("provider") and ticket.get("external_id"):
+            ledger_key = (repo, ticket["provider"], ticket["external_id"])
+        elif ticket_url := ticket.get("url") or (r.get("pr") or {}).get("url"):
+            ledger_key = (repo, "url", ticket_url)
+        else:
+            ledger_key = (repo, "run", r["id"])
         entry = ledger.get(ledger_key)
         sort_ts = start_dt.timestamp() if start_dt else 0.0
         if entry is None:
             entry = {
-                "title": r.get("title") or ledger_key,
+                "title": r.get("title") or r["id"],
                 "latest_run_id": r["id"],
                 "latest_state": r.get("state", "unknown"),
                 "attempts": 0,
@@ -394,10 +472,22 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
                 "pr_url": (r.get("pr") or {}).get("url"),
                 "merged": False,
                 "_latest_ts": -1.0,
+                "history": [],
             }
             ledger[ledger_key] = entry
+        entry["history"].append(
+            {
+                "id": r["id"],
+                "started": start_dt.isoformat() if start_dt else None,
+                "state": r.get("state", "unknown"),
+                "repairs": count,
+                "reason": reason[1] if reason else None,
+                "models": sorted({u["model"] for u in r.get("model_usage", []) if u.get("model")}),
+            }
+        )
+        entry["cost_complete"] = entry.get("cost_complete", True) and priced_calls == accounted
         entry["attempts"] += 1
-        entry["repairs"] += r.get("cycle", 0)
+        entry["repairs"] += count
         entry["agent_seconds"] = round(entry["agent_seconds"] + totals["agent_work"], 1)
         entry["total_tokens"] += run_tokens
         entry["estimated_cost_usd"] = _accumulate_cost(entry["estimated_cost_usd"], run_cost)
@@ -406,9 +496,9 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
             entry["_latest_ts"] = sort_ts
             entry["latest_run_id"] = r["id"]
             entry["latest_state"] = r.get("state", "unknown")
-            if (r.get("pr") or {}).get("url"):
-                entry["pr_number"] = r["pr"].get("number")
-                entry["pr_url"] = r["pr"].get("url")
+            entry["title"] = r.get("title") or r["id"]
+            entry["pr_number"] = (r.get("pr") or {}).get("number")
+            entry["pr_url"] = (r.get("pr") or {}).get("url")
     attempts = [
         r
         for r in cohort
@@ -418,8 +508,8 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
             and r.get("state") in {"needs_attention", "cancelled", "expired"}
         )
     ]
-    first = sum(r.get("cycle", 0) == 0 for r in verified)
-    repair_recoveries = sum(r.get("cycle", 0) > 0 for r in verified)
+    first = sum(repair_counts[id(r)] == 0 for r in verified)
+    repair_recoveries = sum(repair_counts[id(r)] > 0 for r in verified)
     plans_approved = sum(bool(r.get("plan_approval") or r.get("approved_plan")) for r in cohort)
     runs_with_pr = sum(bool((r.get("pr") or {}).get("url") and verified_pr(r)) for r in cohort)
     runs_merged = sum(
@@ -435,12 +525,20 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
     return {
         "mode": mode,
         "window": window,
+        "activity": activity_report(
+            eligible,
+            since,
+            now,
+            {"budget_usd": budget_usd, "repairs": repairs, "idle_minutes": idle_minutes},
+            timestamp,
+            estimate_call,
+        ),
         "generated_at": now.isoformat(),
         "summary": {
             "runs_started": len(cohort),
             "prs_opened": len(prs) if mode == "live" else len(verified),
             "prs_merged": len(merged) if mode == "live" else runs_merged,
-            "merge_rate": (len(merged) / len(prs)) if mode == "live" and prs else None,
+            "merge_rate": (len(merged & prs) / len(prs)) if mode == "live" and prs else None,
             "attempts_per_merged_pr": round(len(cohort) / len(merged), 2)
             if mode == "live" and merged
             else None,
@@ -490,6 +588,7 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
             },
             {"label": "Confirmed merges" if mode == "live" else "Demos completed", "count": runs_merged},
         ],
+        "stage_queue": sorted(stage_queue, key=lambda row: -row["seconds"])[:25],
         "durations": [
             {
                 "label": k,
@@ -521,6 +620,15 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
             "review_blocks": blocked_reviews,
             "failure_reasons": [{"label": k, "count": v} for k, v in failures.most_common()],
         },
+        "repair_outcomes": {
+            "by_attempts": [{"attempts": depth, **group} for depth, group in sorted(repair_groups.items())],
+            "verified": len(repair_seconds),
+            "median_seconds": median(repair_seconds) if repair_seconds else None,
+            "p90_seconds": _percentile(repair_seconds, 0.9),
+            "estimated_usd_per_fix": round(repair_cost / len(repair_seconds), 4)
+            if repair_seconds and repair_pricing_complete
+            else None,
+        },
         "failure_taxonomy": [
             {"code": code, "label": label, "count": len(run_ids), "run_ids": run_ids}
             for (code, label), run_ids in sorted(
@@ -533,8 +641,10 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
                 "provider": key[1],
                 "model": key[2],
                 **value,
-                "avg_tokens_per_call": round(value["reported_tokens"] / value["calls"])
-                if value["calls"]
+                "avg_tokens_per_call": round(
+                    value["reported_tokens"] / (value["calls"] - value["unreported_calls"])
+                )
+                if value["calls"] > value["unreported_calls"]
                 else 0,
             }
             for key, value in sorted(telemetry.items())
@@ -548,11 +658,33 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
             "in_progress_tokens": in_progress_tok,
             "productive_share": (productive_tok / total_tok) if total_tok else None,
             "tokens_per_merged_pr": round(total_tok / pr_count) if pr_count and total_tok else None,
-            "estimated_total_cost_usd": total_cost,
+            "priced_calls": priced_total,
+            "expected_calls": expected_total,
+            "priced_subtotal_usd": total_cost,
+            "estimated_total_cost_usd": total_cost if priced_total == expected_total else None,
             "estimated_cost_per_merged_pr_usd": round(total_cost / pr_count, 4)
-            if total_cost is not None and pr_count
+            if total_cost is not None and priced_total == expected_total and pr_count
             else None,
         },
+        "matched_tasks": [
+            {
+                "repository": task[0],
+                "ticket": task[1],
+                "revision": task[2],
+                "base": task[3],
+                "role": task[4],
+                "title": row["title"],
+                "provider": provider,
+                "model": model,
+                "runs": len(row["runs"]),
+                "verified": len(row["verified"]),
+                "calls": row["calls"],
+                "cost": round(row["cost"], 4) if row["priced"] == row["calls"] else None,
+            }
+            for task, models in matched_tasks.items()
+            if len(models) > 1
+            for (provider, model), row in sorted(models.items())
+        ],
         "model_scorecard": [
             {
                 "provider": provider,
@@ -560,7 +692,9 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
                 "calls": card["calls"],
                 "reported_tokens": card["reported_tokens"],
                 "avg_tokens_per_call": round(card["reported_tokens"] / card["calls"]) if card["calls"] else 0,
-                "estimated_cost_usd": card["estimated_cost_usd"],
+                "estimated_cost_usd": card["estimated_cost_usd"]
+                if card["calls"] == card.get("priced", 0)
+                else None,
                 "runs_touched": len(card["touched"]),
                 "runs_verified": len(card["verified"]),
                 "runs_merged": len(card["merged"]),
@@ -579,7 +713,15 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
             for row in (daily[k] for k in sorted(daily))
         ],
         "delivery_ledger": [
-            {k: v for k, v in item.items() if k != "_latest_ts"}
+            {
+                **{k: v for k, v in item.items() if k != "_latest_ts"},
+                "estimated_cost_usd": item["estimated_cost_usd"] if item["cost_complete"] else None,
+                "history": sorted(
+                    item["history"],
+                    key=lambda h: timestamp(h["started"]) or datetime.min.replace(tzinfo=UTC),
+                    reverse=True,
+                )[:25],
+            }
             for item in sorted(ledger.values(), key=lambda item: -item["_latest_ts"])[:25]
         ],
         "completed_call_accounting": calls,
@@ -596,15 +738,72 @@ def summarize(runs, tickets, mode="live", window="30d", now=None):
     }
 
 
+def diagnostic_timings(run_ids, start, end):
+    """Count individual recorded operations. Parallel operations can overlap."""
+    if not run_ids:
+        return []
+    with connection() as conn:
+        conn.execute("SET LOCAL statement_timeout = '5s'")
+        rows = conn.execute(
+            """WITH spans AS (
+                SELECT created_at, payload, payload->>'event' AS event,
+                       max(payload->>'model') FILTER (WHERE payload->>'event'='model_started')
+                           OVER (PARTITION BY run_id, diagnostic_id) AS model
+                FROM diagnostic_events WHERE run_id = ANY(%s)
+                  AND payload->>'event' IN ('model_started','model_completed','model_failed','sandbox_completed')
+            ), samples AS (
+                SELECT CASE WHEN event='sandbox_completed' THEN 'Sandbox' ELSE 'Model' END AS kind,
+                       coalesce(payload->>'role', payload->>'stage', 'unknown') AS role,
+                       coalesce(model, 'unknown') AS model,
+                       (payload->>'duration_ms')::double precision / 1000 AS seconds,
+                       event='model_failed' OR (event='sandbox_completed' AND payload->>'exit_code' != '0') AS failed
+                FROM spans WHERE event != 'model_started' AND created_at BETWEEN %s AND %s
+                  AND jsonb_typeof(payload->'duration_ms')='number'
+            ) SELECT kind, role, CASE WHEN kind='Sandbox' THEN '' ELSE model END AS model_name,
+                     count(*), count(*) FILTER (WHERE failed),
+                     percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds),
+                     percentile_cont(0.9) WITHIN GROUP (ORDER BY seconds)
+              FROM samples GROUP BY 1,2,3 ORDER BY 1,2,3""",
+            (run_ids, start, end),
+        ).fetchall()
+    return [
+        {
+            "kind": k,
+            "role": r,
+            "model": m,
+            "samples": n,
+            "failures": f,
+            "median_seconds": p50,
+            "p90_seconds": p90,
+        }
+        for k, r, m, n, f, p50, p90 in rows
+    ]
+
+
 @router.get("/analytics")
 def analytics(
     mode: Literal["live", "simulation"] = "live",
     scope: Literal["active", "all"] = "active",
-    window: Literal["7d", "30d", "all"] = "30d",
+    window: Literal["5m", "10m", "15m", "30m", "60m", "7d", "30d", "all"] = "30d",
+    budget_usd: Annotated[float, Query(gt=0, le=1000000)] = 1.0,
+    repairs: Annotated[int, Query(ge=1, le=1000)] = 2,
+    idle_minutes: Annotated[int, Query(ge=1, le=525600)] = 15,
 ):
     runs, tickets, truncated = source(scope)
+    report = summarize(
+        runs, tickets, mode, window, budget_usd=budget_usd, repairs=repairs, idle_minutes=idle_minutes
+    )
+    end = timestamp(report["generated_at"])
+    start = end - timedelta(days=7)
+    if window != "all":
+        start = max(start, timestamp(report["activity"]["bins"][0]["start"]))
     return {
-        **summarize(runs, tickets, mode, window),
+        **report,
+        "diagnostic_timings": diagnostic_timings(
+            [r["id"] for r in runs if r.get("mode") == "live"], start, end
+        )
+        if mode == "live"
+        else [],
         "scope": scope,
         "repository": selected() or PILOT,
         "truncated": truncated,
@@ -616,10 +815,17 @@ def analytics(
 def board(scope: Literal["active", "all"] = "active"):
     from .backlog.dependencies import with_delivery
     from .backlog.models import check
-    from .repositories.context import current
+    from .repositories.context import plan_approval_mode
+    from .repositories.store import listing
 
     repo = selected() or PILOT
-    plan_approval_mode = (current.get() or {}).get("plan_approval_mode") or "manual"
+    mode = plan_approval_mode()
+    modes = (
+        {item["slug"]: item.get("plan_approval_mode", "manual") for item in listing()}
+        if scope == "all"
+        else {}
+    )
+    modes[repo] = mode
     runs, items, truncated = source(scope, 1000)
     with connection() as c:
         epic_rows = c.execute(
@@ -642,10 +848,15 @@ def board(scope: Literal["active", "all"] = "active"):
         for (e,) in epic_rows
     ]
     return {
-        "runs": runs,
-        "items": with_delivery([{**i, "readiness": check(i)} for i in items]),
+        "runs": [with_pr_verification(run) for run in runs],
+        "items": with_delivery(
+            [
+                {**i, "readiness": check(i), "plan_approval_mode": modes.get(i.get("repository") or PILOT)}
+                for i in items
+            ]
+        ),
         "epics": epics,
-        "plan_approval_mode": plan_approval_mode,
+        "plan_approval_mode": mode,
         "truncated": truncated,
         "limit": 1000,
         "repository": repo,

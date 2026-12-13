@@ -21,6 +21,7 @@ class Edit(BaseModel):
 class Handoff(BaseModel):
     approved_revision: int = Field(ge=1)
     mark_ready: bool = False
+    expected_plan_approval_mode: Literal["manual", "auto_when_clear"] | None = None
 
 
 class AIRequest(BaseModel):
@@ -53,6 +54,8 @@ async def listing(
     cursor: Annotated[str | None, Query(max_length=2000)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 200,
 ):
+    from ..repositories.context import plan_approval_mode
+
     value = await safe(store.listing, q, cursor, limit)
     latest = next((j["status"] for j in value["jobs"] if j["kind"] == "publish"), None)
     capability = {"forbidden": "issues_write_required", "completed": "write_observed"}.get(
@@ -60,6 +63,7 @@ async def listing(
     )
     return {
         **value,
+        "plan_approval_mode": plan_approval_mode(),
         "publish_capability": {
             "status": capability,
             "message": "GitHub Issues: write is required to publish. Direct SDLC handoff needs no issue-write permission. Read-only API calls cannot conclusively verify fine-grained write access.",
@@ -99,7 +103,7 @@ async def publish(item_id: str, body: Handoff):
 
 @router.post("/{item_id}/handoff", status_code=202)
 async def handoff(item_id: str, body: Handoff):
-    return await safe(store.handoff, item_id, body.approved_revision)
+    return await safe(store.handoff, item_id, body.approved_revision, body.expected_plan_approval_mode)
 
 
 @router.post("/jobs/{job_id}/reconcile", status_code=202)

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { EngineeringAlerts, savedLimits, type Activity } from './EngineeringAlerts';
 import { Disclosure } from './Disclosure';
 import { Select } from './Select';
 import { selectedRepository } from './repository';
@@ -24,6 +25,7 @@ type TelemetryRow = {
   avg_tokens_per_call?: number;
   estimated_cost_usd?: number | null;
   unreported_calls: number;
+  priced_calls?: number;
 };
 type ScorecardRow = {
   provider: string;
@@ -51,6 +53,7 @@ type LedgerRow = {
   title: string;
   latest_run_id: string;
   latest_state: string;
+  history?: {id:string; started:string|null; state:string; reason:string|null; repairs:number; models:string[]}[];
   attempts: number;
   repairs: number;
   agent_seconds: number;
@@ -64,16 +67,12 @@ type LedgerRow = {
 function Bars({ rows, title }: { rows: FunnelRow[]; title: string }) {
   const max = Math.max(1, ...rows.map((r) => r.count));
   return (
-    <svg className="analytics-chart" viewBox={`0 0 560 ${Math.max(50, rows.length * 42)}`} role="img" aria-label={title}>
-      <title>{title}</title>
-      {rows.map((r, i) => (
-        <g key={r.label}>
-          <text x="0" y={i * 42 + 21}>{r.label}</text>
-          <rect x="220" y={i * 42 + 6} width={Math.max(0, (r.count / max) * 280)} height="22" rx="4" />
-          <text x="515" y={i * 42 + 22}>{r.count}</text>
-        </g>
-      ))}
-    </svg>
+    <div className="stage-bars" role="img" aria-label={title}>
+      {rows.map(r => <div className="stage-bar-row" key={r.label}>
+        <span>{r.label}</span><strong>{r.count.toLocaleString()}</strong>
+        <div className="stage-track"><i style={{width:`${r.count / max * 100}%`}}/></div>
+      </div>)}
+    </div>
   );
 }
 
@@ -84,7 +83,7 @@ const pctText = (n: number | null | undefined) =>
   n === null || n === undefined ? 'Not available' : `${(n * 100).toFixed(1)}%`;
 
 const usdText = (n: number | null | undefined) =>
-  n === null || n === undefined ? '—' : `$${n.toFixed(n >= 1 ? 2 : 4)}`;
+  n === null || n === undefined ? '—' : n > 0 && n < 0.0001 ? '< $0.0001' : `$${n.toFixed(n >= 1 ? 2 : 4)}`;
 
 function downloadText(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -97,11 +96,13 @@ function downloadText(filename: string, content: string, mime: string) {
 }
 
 function csvEscape(v: unknown): string {
-  const s = String(v ?? '');
-  return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  const text = String(v ?? '');
+  const s = /^\s*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text;
+  return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
 export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
+  const [limits, setLimits] = useState(savedLimits);
   const [mode, setMode] = useState('live');
   const [scope, setScope] = useState('active');
   const [window, setWindow] = useState('30d');
@@ -118,7 +119,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
     setSelectedTaxon(null);
     async function load() {
       try {
-        const r = await fetch(`/v1/analytics?mode=${mode}&scope=${scope}&window=${window}`);
+        const r = await fetch(`/v1/analytics?mode=${mode}&scope=${scope}&window=${window}&budget_usd=${limits.budget_usd}&repairs=${limits.repairs}&idle_minutes=${limits.idle_minutes}`);
         if (!r.ok) throw Error('Analytics unavailable. Check services and retry.');
         const d = await r.json();
         if (!stop) {
@@ -136,7 +137,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
       stop = true;
       clearTimeout(timer);
     };
-  }, [mode, scope, window]);
+  }, [mode, scope, window, limits]);
 
   const activeFunnel: FunnelRow[] = !data
     ? []
@@ -148,6 +149,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
 
   const summary = data?.summary;
   const economics = data?.token_economics;
+  const partialCost = economics && economics.priced_calls < economics.expected_calls;
   const stageRows: StageDuration[] = data
     ? Array.isArray(data.stage_durations) && data.stage_durations.length
       ? data.stage_durations
@@ -175,6 +177,9 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
     if (!data) return;
     const headers = ['Section', 'Item', 'Metric A', 'Metric B', 'Metric C', 'Tokens', 'Est Cost USD'];
     const rows: string[][] = [headers];
+    for (const alert of (data.activity as Activity | undefined)?.alerts ?? []) {
+      rows.push(['Alert', alert.title, alert.at, alert.category, alert.message, '', '']);
+    }
     for (const row of ledgerRows) {
       rows.push([
         'Delivery',
@@ -237,6 +242,11 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
           <label>
             Window
             <Select aria-label="Analytics window" value={window} onChange={(e) => setWindow(e.target.value)}>
+              <option value="5m">Last 5 minutes</option>
+              <option value="10m">Last 10 minutes</option>
+              <option value="15m">Last 15 minutes</option>
+              <option value="30m">Last 30 minutes</option>
+              <option value="60m">Last 60 minutes</option>
               <option value="7d">Last 7 days</option>
               <option value="30d">Last 30 days</option>
               <option value="all">All time</option>
@@ -257,7 +267,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
         {!data && !error && <p>Loading analytics…</p>}
         {data && mode === 'live' && Array.isArray(data.funnel) && data.funnel.every((r: any) => r.count === 0) && (
           <div className="notice status-banner">
-            <span>No live engineering runs recorded in this window yet. Switch to Simulations to inspect demo metrics.</span>
+            <span>No live engineering runs started in this window. Switch to Simulations to inspect demo metrics.</span>
             <button type="button" onClick={() => setMode('simulation')}>
               View simulation analytics
             </button>
@@ -278,7 +288,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
               </span>
             </article>
             <article className="analytics-kpi-card">
-              <small>VERIFICATION PASS RATE</small>
+              <small>TEST VERIFICATION PASS RATE</small>
               <strong>
                 {summary ? pctText(summary.verification_pass_rate) : pctText(data.quality?.first_pass_rate)}
               </strong>
@@ -300,19 +310,21 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
             <article className="analytics-kpi-card">
               <small>MEDIAN AGENT CYCLE</small>
               <strong>{duration(summary?.median_agent_seconds ?? data.durations?.[0]?.median_seconds)}</strong>
-              <span>{data.durations?.[0]?.samples ?? 0} closed runs</span>
+              <span>{data.durations?.[0]?.samples ?? 0} runs with timed agent work</span>
             </article>
             <article className="analytics-kpi-card">
               <small>TOKENS &amp; EST. COST</small>
               <strong>{(economics?.total_tokens ?? totalReportedTokens).toLocaleString()}</strong>
               <span>
                 {economics?.estimated_total_cost_usd != null
-                  ? `Est. ${usdText(economics.estimated_total_cost_usd)} · ${usdText(economics.estimated_cost_per_merged_pr_usd)}/PR`
+                  ? `Est. ${usdText(economics.estimated_total_cost_usd)}${economics.estimated_cost_per_merged_pr_usd != null ? ` · ${usdText(economics.estimated_cost_per_merged_pr_usd)}/PR` : ''}`
+                  : partialCost ? `Priced subtotal ${usdText(economics.priced_subtotal_usd)} · ${economics.priced_calls}/${economics.expected_calls} calls priced`
                   : `${data.completed_call_accounting ?? 0} calls · ${data.reserved_or_unconfirmed_calls ?? 0} reserved`}
               </span>
             </article>
           </div>
 
+          {data.activity && <EngineeringAlerts activity={data.activity} limits={limits} onLimits={setLimits} onOpenRun={onOpenRun}/>}
           <div className="analytics-panels">
             <section className="panel">
               <div className="section-title">
@@ -336,6 +348,14 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
                   </div>
                 )}
               </div>
+              {data.stage_queue?.length > 0 && <Disclosure title="Inspect runs by current stage">
+                <p>Up to 25 runs in this cohort, longest time since the last state event first.</p>
+                <div className="analytics-table"><table><thead><tr><th>Run</th><th>Stage</th><th>Elapsed</th></tr></thead><tbody>
+                  {data.stage_queue.map((r:{id:string;title:string;state:string;message:string;seconds:number}) =>
+                    <tr key={r.id}><th><button type="button" onClick={()=>onOpenRun?.(r.id)}>{r.title}</button></th>
+                    <td>{r.state.replaceAll('_',' ')}<small>{r.message}</small></td><td>{duration(r.seconds)}</td></tr>)}
+                </tbody></table></div>
+              </Disclosure>}
               <Bars title="Delivery stage counts" rows={activeFunnel} />
               <p>
                 {funnelView === 'ticket'
@@ -348,6 +368,15 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
 
             <section className="panel">
               <h3>Cycle time &amp; human-wait breakdown</h3>
+              {mode === 'live' && data.diagnostic_timings && <Disclosure title="Model and sandbox timings">
+                <p>Recorded operations ending in the selected window, with up to seven days of retained diagnostics. Failures count provider errors or nonzero sandbox exits.</p>
+                {data.diagnostic_timings.length ? <div className="analytics-table"><table>
+                  <thead><tr><th>Operation</th><th>Samples</th><th>Failures</th><th>Median</th><th>P90</th></tr></thead>
+                  <tbody>{data.diagnostic_timings.map((t:{kind:string;role:string;model:string;samples:number;failures:number;median_seconds:number;p90_seconds:number}) =>
+                    <tr key={[t.kind,t.role,t.model].join('/')}><th>{t.kind} · {t.role}<small>{t.model}</small></th><td>{t.samples}</td><td>{t.failures}</td>
+                    <td>{duration(t.median_seconds)}</td><td>{duration(t.p90_seconds)}</td></tr>)}</tbody>
+                </table></div> : <p>No matching diagnostics recorded.</p>}
+              </Disclosure>}
               <div className="analytics-table">
                 <table>
                   <thead>
@@ -380,6 +409,13 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
 
             <section className="panel">
               <h3>Verification quality &amp; failure taxonomy</h3>
+              {data.repair_outcomes?.by_attempts?.length > 0 && <Disclosure title="Repair outcomes by attempt count" defaultOpen>
+                <p>From first repair to passing the gates for publication: median {duration(data.repair_outcomes.median_seconds)}, P90 {duration(data.repair_outcomes.p90_seconds)}.</p>
+                <p>Estimated full-run spend per verified fix: {usdText(data.repair_outcomes.estimated_usd_per_fix)}. Includes unsuccessful and ongoing repair runs. Shown when all observed calls are priced.</p>
+                <div className="analytics-table"><table><thead><tr><th>Repair attempts</th><th>Runs</th><th>Passed gates</th><th>Stopped before passing</th></tr></thead>
+                <tbody>{data.repair_outcomes.by_attempts.map((g:{attempts:number;runs:number;passed:number;stopped:number}) =>
+                  <tr key={g.attempts}><th>{g.attempts}</th><td>{g.runs}</td><td>{g.passed}</td><td>{g.stopped}</td></tr>)}</tbody></table></div>
+              </Disclosure>}
               <dl className="analytics-metrics">
                 <div>
                   <dt>First-pass verification</dt>
@@ -440,6 +476,8 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
 
             <section className="panel">
               <h3>Token economics &amp; role telemetry</h3>
+              <p>USD estimates use the December 11, 2026 standard text API rate card and reported token usage. Account discounts, taxes, and tool fees are excluded. A dash means the estimate is unavailable.</p>
+              {partialCost && <p className="cost-coverage">Partial coverage · {economics.priced_calls} of {economics.expected_calls} calls priced. Known subtotal {usdText(economics.priced_subtotal_usd)}.</p>}
               <p>
                 {data.completed_call_accounting} completed call accounting · {data.reserved_or_unconfirmed_calls}{' '}
                 reserved/unconfirmed calls.
@@ -500,7 +538,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
                         <td>{r.calls}</td>
                         <td>{r.reported_tokens.toLocaleString()}</td>
                         <td>{(r.avg_tokens_per_call ?? (r.calls ? Math.round(r.reported_tokens / r.calls) : 0)).toLocaleString()}</td>
-                        <td>{usdText(r.estimated_cost_usd)}</td>
+                        <td>{usdText(r.estimated_cost_usd)}{r.priced_calls != null && <small>{r.priced_calls}/{r.calls} calls priced</small>}</td>
                         <td>{r.unreported_calls}</td>
                       </tr>
                     ))}
@@ -526,7 +564,15 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
           {scorecardRows.length > 0 && (
             <section className="panel" aria-label="Model performance scorecard">
               <h3>Model performance scorecard</h3>
-              <p>Cross-run pass rates and estimated reference cost per model (requires ≥1 live run with usage).</p>
+              {data.matched_tasks && <Disclosure title="Compare models on the same ticket">
+                <p>Matched by repository, approved ticket revision, base commit, and agent role. Verification is the final run outcome.</p>
+                {data.matched_tasks.length ? <div className="analytics-table"><table><thead><tr><th>Ticket / role</th><th>Model</th><th>Verified runs</th><th>Calls</th><th>Role spend</th></tr></thead>
+                  <tbody>{data.matched_tasks.map((r:{repository:string;ticket:string;revision:number;base:string;title:string;role:string;provider:string;model:string;verified:number;runs:number;calls:number;cost:number|null}) =>
+                    <tr key={[r.repository,r.ticket,r.revision,r.base,r.role,r.provider,r.model].join('/')}><th>{r.title}<small>{r.role} · rev {r.revision} · {r.base.slice(0,8)}</small></th>
+                    <td>{r.model}</td><td>{r.verified}/{r.runs}</td><td>{r.calls}</td><td>{usdText(r.cost)}</td></tr>)}</tbody></table></div> :
+                    <p>No matching ticket revision and base commit used multiple models for the same role in this cohort.</p>}
+              </Disclosure>}
+              <p>Run outcomes are shared by all participating models. Compare roles on matched tasks before attributing a pass or failure to one model.</p>
               <div className="analytics-table">
                 <table>
                   <thead>
@@ -565,21 +611,21 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
             </section>
           )}
 
-          {dailyRows.length > 0 && (
+          {dailyRows.length > 0 && !window.endsWith('m') && (
             <section className="panel" aria-label="Daily delivery trends">
-              <h3>Daily throughput &amp; merge trend</h3>
+              <h3>Outcomes by run start date</h3>
               <div className="analytics-table">
                 <svg
-                  className="analytics-trend-chart"
+                  className="analytics-trend-chart" style={{minWidth: Math.max(320, dailyRows.length * 54)}}
                   viewBox={`0 0 ${Math.max(400, dailyRows.length * 64)} 140`}
                   role="img"
-                  aria-label="Daily runs started and PRs merged"
+                  aria-label="Runs started and subsequently merged by UTC start date"
                 >
-                  <title>Daily runs started and PRs merged</title>
+                  <title>Runs started and subsequently merged by UTC start date</title>
                   {dailyRows.map((d, i) => {
                     const x = i * 64 + 12;
-                    const hRuns = Math.max(4, Math.round((d.runs_started / maxDaily) * 84));
-                    const hMerged = d.prs_merged ? Math.max(4, Math.round((d.prs_merged / maxDaily) * 84)) : 0;
+                    const hRuns = (d.runs_started / maxDaily) * 84;
+                    const hMerged = (d.prs_merged / maxDaily) * 84;
                     return (
                       <g key={d.date}>
                         <rect x={x} y={96 - hRuns} width="18" height={hRuns} rx="3" className="trend-runs" />
@@ -595,7 +641,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
                   })}
                 </svg>
               </div>
-              <p>Blue: runs started · Green: PRs merged (labels show date and started/merged counts).</p>
+              <p>Grouped by UTC start date. Blue shows runs started. Green shows how many of those runs subsequently merged.</p>
             </section>
           )}
 
@@ -619,7 +665,11 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
                   <tbody>
                     {ledgerRows.map((row) => (
                       <tr key={row.latest_run_id}>
-                        <th>{row.title}</th>
+                        <th>{row.title}{!!row.history?.length && <Disclosure title="Attempt history">
+                          {row.history.map(h => <p key={h.id}><button type="button" onClick={()=>onOpenRun?.(h.id)}>{h.started ? new Date(h.started).toLocaleString() : h.id}</button>
+                          <small>{h.state.replaceAll('_',' ')} · {h.repairs} repairs{h.reason && ' · '+h.reason}{h.models.length>0 && ' · '+h.models.join(', ')}</small></p>)}
+                          {row.attempts > row.history.length && <small>Latest {row.history.length} attempts shown</small>}
+                        </Disclosure>}</th>
                         <td>{row.latest_state.replaceAll('_', ' ')}</td>
                         <td>{row.attempts}</td>
                         <td>{row.repairs}</td>

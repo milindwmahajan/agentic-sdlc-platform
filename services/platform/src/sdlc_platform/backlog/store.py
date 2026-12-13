@@ -259,7 +259,8 @@ def approved(i, revision):
         raise Conflict("Ticket is not approved")
 
 
-def handoff(item_id, revision):
+def handoff(item_id, revision, expected_plan_approval_mode=None):
+    from ..repositories.context import plan_approval_mode
     from ..tickets.store import _observe
 
     with connection() as c:
@@ -271,6 +272,8 @@ def handoff(item_id, revision):
         approved(i, revision)
         if i["state"] == "sent_to_sdlc":
             return {"id": i["run_id"], "outcome": "duplicate_ticket"}
+        if expected_plan_approval_mode and expected_plan_approval_mode != plan_approval_mode():
+            raise Conflict("Plan approval policy changed; refresh and review the paid handoff.")
         from .dependencies import require
 
         require(c, i)

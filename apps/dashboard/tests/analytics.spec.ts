@@ -174,3 +174,37 @@ test('analytics separates modes, scopes and windows in both themes with v2 drill
   await expect(page.getByRole('alert')).toContainText('Analytics unavailable');
   await expect(page.getByRole('img', { name: 'Delivery stage counts' })).toHaveCount(0);
 });
+
+test('engineering alerts follow the selected window and remember local thresholds', async ({page}) => {
+  await page.route('**/v1/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== '/v1/analytics') return route.fulfill({json: []});
+    const at = '2026-12-11T16:00:00Z';
+    return route.fulfill({json:{...result('live'), activity:{
+      count:1, event_count:1, bucket_seconds:60,
+      bins:[{start:at,end:at,blocked:1,repair:0,other:0}],
+      alerts:[{at,run_id:'run-1',title:'=Review run',category:'blocked',message:'Independent review blocked publication.\rSee workflow details.'}]
+    }}});
+  });
+  await page.goto('/#analytics');
+  const panel = page.getByRole('region',{name:'Engineering alerts'});
+  await expect(panel).toContainText('Independent review blocked publication.');
+  await page.getByLabel('Analytics window').selectOption('5m');
+  await panel.getByText('Alert thresholds',{exact:true}).click();
+  await panel.getByLabel('Estimated USD per run').fill('2.50');
+  const updated = page.waitForRequest(r=>r.url().includes('budget_usd=2.5') && r.url().includes('window=5m'));
+  await panel.getByRole('button',{name:'Apply thresholds'}).click();
+  await updated;
+  await page.reload();
+  await panel.getByText('Alert thresholds',{exact:true}).click();
+  await expect(panel.getByLabel('Estimated USD per run')).toHaveValue('2.5');
+  await expect(panel.getByRole('img')).toBeVisible();
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export CSV'}).click();
+  const csv = await (await downloaded).createReadStream();
+  let contents = '';
+  for await (const chunk of csv!) contents += chunk.toString();
+  expect(contents).toContain("Alert,'=Review run,");
+  expect(contents).toContain('"Independent review blocked publication.\rSee workflow details."');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
