@@ -8,12 +8,14 @@ Automatic planning requires explicit intake opt-in, the configured label, and de
 
 | Verification Pillar | Measured Baseline |
 |---|---|
-| **Backend & Workflow Suite** | `567` pytest tests passing at **`100.00%` statement coverage** (`7,560` statements, `0` missed across `76` modules) |
-| **UI End-to-End & Accessibility** | `187` Playwright desktop + mobile E2E tests passed; one desktop-only geometry test intentionally excluded on mobile |
+| **Backend & Workflow Suite** | [CI summaries](https://github.com/milindwmahajan/agentic-sdlc-platform/actions/workflows/ci.yml) report per-build pytest counts and the 100% statement coverage gate. |
+| **UI & Accessibility** | The same run reports Playwright desktop and mobile results, including skips. Missing results are unknown. |
 | **AI Eval Platform (7 Suites)** | `66` multi-stack & adversarial cases (static fixture gates pass; dry-run does not verify generated-code execution or model capability) |
 | **Security & Repo Hygiene** | `--network none` non-root Docker sandboxes, `0` secret findings in the working-tree scan |
 
 ![SDLC Studio Architecture](docs/diagrams/sdlc-studio-architecture.png)
+
+See the [changelog and local release checks](CHANGELOG.md).
 
 ## Visual Tour
 
