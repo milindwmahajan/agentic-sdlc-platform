@@ -38,6 +38,8 @@ type Evidence = {
 };
 type Run = {
   estimated_cost_usd?: number | null;
+  recorded_cost_range_usd?: [number, number] | null;
+  pending_reviews?: string[];
   stop_reason?: {code:string;label:string};
   local_verification?: LocalVerification;
   mode?: "simulation" | "live";
@@ -351,7 +353,7 @@ function App() {
         if (prevRunStates.current !== null) {
           const newlyWaiting = list.find(
             (item: Run) =>
-              ["awaiting_plan_approval", "ready_for_review"].includes(item.state) &&
+              ["awaiting_plan_approval", "awaiting_review_retry", "ready_for_review"].includes(item.state) &&
               prevRunStates.current!.get(item.id) !== item.state,
           );
           if (newlyWaiting) {
@@ -468,8 +470,8 @@ function App() {
   const active = runs.filter(
     (r) => !closed(r),
   ).length;
-  const needsHuman = (r: Run) => ["awaiting_plan_approval", "ready_for_review", "needs_attention", "merge_unconfirmed"].includes(r.state);
-  const awaitingHumanCount = runs.filter((r) => ["awaiting_plan_approval", "ready_for_review"].includes(r.state)).length;
+  const needsHuman = (r: Run) => ["awaiting_plan_approval", "awaiting_review_retry", "ready_for_review", "needs_attention", "merge_unconfirmed"].includes(r.state);
+  const awaitingHumanCount = runs.filter((r) => ["awaiting_plan_approval", "awaiting_review_retry", "ready_for_review"].includes(r.state)).length;
   useEffect(() => {
     document.title = awaitingHumanCount > 0 ? `(${awaitingHumanCount}) SDLC Studio · Local workspace` : "SDLC Studio · Local workspace";
   }, [awaitingHumanCount]);
@@ -924,6 +926,16 @@ function App() {
                   </div>
                   {isLive && run.discussion_enabled && <p className="helper">Discussion calls: {run.discussion_spent ?? 0}/{run.discussion_budget}. Completed or reserved calls: {run.spent + run.reserved + (run.discussion_spent ?? 0)}.</p>}
                   {isLive && terminal && run.reserved > 0 && <p className="warning">{run.reserved} call outcome(s) remain unconfirmed. The run has stopped; this does not mean a call is still running. Provider usage may have been incurred. Check diagnostic details before starting another paid run.</p>}
+                  {isLive && run.estimated_cost_usd == null && run.recorded_cost_range_usd &&
+                    <p className="helper">Recorded usage only · {run.recorded_cost_range_usd.map(cost => "$" + cost.toFixed(4)).join(" – ")}. Bounds use available cache pricing and exclude unreported calls.</p>}
+                  {isLive && run.state === "awaiting_review_retry" && run.pending_reviews?.length && run.candidate &&
+                    <div className="approval" role="region" aria-label="Retry inconclusive reviews">
+                      <p>Retry {run.pending_reviews.map(label).join(" and ")} on commit <code>{run.candidate.slice(0, 10)}</code> within 24 hours. Planning and implementation will stay unchanged.</p>
+                      <button className="primary" type="button" disabled={busy || !online || liveStatus.diskStatus === "blocked"}
+                        onClick={() => void act("retry_reviews", {candidate: run.candidate, confirmed: true})}>
+                        Authorize {run.pending_reviews.length} paid review {run.pending_reviews.length === 1 ? "call" : "calls"} and retry
+                      </button>
+                    </div>}
                   <RunRetry key={run.id} run={run} online={online && liveStatus.diskStatus !== "blocked"} busy={busy} onOpenRun={(id) => { setSelected(id); setRun(null); }} />
                   <div className="budget"><span>{isLive ? "Execution call limit (discussion tracked separately)" : "Simulation budget"} <b>{Math.max(0, run.budget - run.spent - run.reserved)} {isLive ? "calls" : "units"} available</b></span><meter min={0} max={run.budget} value={run.spent + run.reserved} aria-label={isLive ? "Spent and reserved execution calls" : "Spent and reserved simulation budget"} /></div>
                   {run.workflow_status &&
@@ -1103,7 +1115,7 @@ function App() {
       {gateToast && (
         <div className="gate-toast panel" role="region" aria-label="Human approval notification" aria-live="polite">
           <div>
-            <strong>{gateToast.state === "awaiting_plan_approval" ? "Plan ready for your approval" : "Ready for final review"}</strong>
+            <strong>{gateToast.state === "awaiting_plan_approval" ? "Plan ready for your approval" : gateToast.state === "awaiting_review_retry" ? "Review retry needs your approval" : "Ready for final review"}</strong>
             <p>{gateToast.title}</p>
           </div>
           <div className="actions">

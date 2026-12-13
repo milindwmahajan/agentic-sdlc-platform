@@ -243,6 +243,7 @@ def overview(c):
                 and run["state"]
                 in {
                     "awaiting_plan_approval",
+                    "awaiting_review_retry",
                     "needs_attention",
                     "merge_unconfirmed",
                     "pr_conflicted",

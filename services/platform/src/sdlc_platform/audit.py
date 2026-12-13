@@ -53,6 +53,8 @@ def assemble(state, contexts, governance, observed_at):
         ),
         "context_snapshots": contexts,
         "verification": state.get("evidence", []),
+        "retry_authorization": state.get("retry_authorization"),
+        "prior_reviews": state.get("prior_reviews", []),
         "verification_failures": state.get("verification_failures", []),
         "publication": {
             k: state.get(k)

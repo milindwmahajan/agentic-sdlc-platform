@@ -118,6 +118,10 @@ for metric definitions and safety boundaries.
 
 ### Epic planning and execution queue
 
+**Inconclusive reviews** can pause new live workflows for up to 24 hours. Open the affected run from the Delivery Board to confirm the displayed number of paid calls or cancel. Studio holds the repository slot while waiting. One retry is available when the remaining budget covers the missing reviews, the commit matches, and neither reviewer reported a blocking finding. The retry keeps the original plan, implementation, tests, and successful review. Publication still requires both approvals. The audit bundle includes earlier inconclusive results and the authorization. Closed runs cannot resume this way.
+
+**Cost estimates** use the local price catalog. When OpenAI reports cache writes without their duration, the run shows a range using short and long retention rates. This range only covers recorded usage. Unconfirmed calls can add charges. Anthropic review responses rejected during parsing retain their reported token counts.
+
 **Epics & Queue** supports one-step goal creation & grounded AI planning → clarification → editable ticket/size/`likely_files`/dependency proposals → pre-mortem risk review → revision-bound human approval → idempotent approved-ticket creation (with downstream `epic_risks` propagation into live implementation context). Manual authoring is free; AI drafting uses the configured planning model only after explicit acknowledgement, and pending unmaterialized epics also surface directly in the Execution queue and Delivery Board.
 See [the product workflow](docs/product-workflow.md#product-goals-epics-and-dependency-aware-execution).
 

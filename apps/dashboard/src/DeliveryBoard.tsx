@@ -12,7 +12,7 @@ type BoardRun = {local_verification?:LocalVerification;id:string;title:string;st
 type Ticket = {plan_approval_mode?:PlanApprovalMode|null;delivery?:Delivery;id:string;state:string;revision:number;repository?:string;run_id?:string;updated_at?:string;approved_revision?:number;readiness?:{ready:boolean};draft:{title:string;requirement?:string;acceptance_criteria?:string[]};issue?:{url:string;number:number};history?:{revision:number;run_id?:string}[]};
 const columns = [ ['backlog','Backlog'], ['ready','Ready'], ['planning','Planning'], ['approval','Awaiting Approval'], ['development','Development'], ['verification','Verification & Review'], ['pr','PR Ready'], ['done','Done · Merged'], ['demo','Demo Complete'], ['closed','Stopped / Closed'] ];
 const stages:Record<string,string> = {
- planning:'planning',discussing_plan:'approval',awaiting_plan_approval:'approval',queued:'development',implementing:'development',repairing:'development',testing:'verification',verifying:'verification',publishing:'verification',ready_for_review:'verification',
+ awaiting_review_retry:'approval',planning:'planning',discussing_plan:'approval',awaiting_plan_approval:'approval',queued:'development',implementing:'development',repairing:'development',testing:'verification',verifying:'verification',publishing:'verification',ready_for_review:'verification',
  pr_opened:'pr',pr_open_clean:'pr',pr_behind_base:'pr',pr_conflicted:'pr',pr_status_pending:'pr',awaiting_checks:'pr',merging:'pr',merge_unconfirmed:'pr',pr_merged:'done',merged:'done',reviewed:'demo',cancelled:'closed',cancelling:'closed',expired:'closed',pr_closed_unmerged:'closed',
 };
 const human = (s:string)=>s.replaceAll('_',' ');
@@ -43,6 +43,7 @@ function runTone(run:BoardRun,attention:boolean) {
  return 'sky';
 }
 function nextAction(run:BoardRun) {
+ if(run.state==='awaiting_review_retry') return 'Open the run to authorize a paid retry of inconclusive reviews or cancel';
  if(run.state==='awaiting_plan_approval') return 'Your action: discuss and approve the plan';
  if(['needs_attention','pr_conflicted','pr_behind_base','merge_unconfirmed'].includes(run.state)) return 'Your action: inspect the blocker and recovery options';
  if(run.state==='ready_for_review') return 'Your action: review the simulation evidence';
