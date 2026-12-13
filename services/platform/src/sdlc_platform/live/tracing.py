@@ -14,6 +14,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from langsmith import Client
 from langsmith.run_trees import RunTree
+from langsmith.utils import LangSmithConflictError
 
 from . import diagnostics
 
@@ -335,12 +336,13 @@ def activity_span(
         tags = [f"activity:{activity_name}", f"attempt:{attempt}"]
         if repository:
             tags.append(f"repo:{repository}")
+        order = _resolve_root_dotted_order(run_id)
+        # Early activities (e.g. epic planning) need a standalone trace without a root.
+        parent = {"trace_id": rid, "parent_run_id": rid, "parent_dotted_order": order} if order else {}
         tree = RunTree(
             name=activity_name,
             run_type="chain",
-            trace_id=rid,
-            parent_run_id=rid,
-            parent_dotted_order=_resolve_root_dotted_order(run_id),
+            **parent,
             session_name=project,
             inputs=scrub(inputs or {}, mode=current_mode),
             tags=tags,
@@ -482,14 +484,19 @@ def _create_feedback(
     comment: str | None = None,
 ) -> None:
     rid = root_run_id(run_id)
-    client.create_feedback(
-        run_id=rid,
-        trace_id=rid,
-        key=key,
-        score=score,
-        comment=comment,
-        feedback_id=feedback_id(run_id, key),
-    )
+    try:
+        client.create_feedback(
+            run_id=rid,
+            trace_id=rid,
+            key=key,
+            score=score,
+            comment=comment,
+            feedback_id=feedback_id(run_id, key),
+        )
+    except LangSmithConflictError:
+        # Persist replays approval feedback with the same deterministic ID.
+        # Do not let a duplicate prevent terminal metrics and trace closure.
+        return
 
 
 def sync_snapshot_feedback(snapshot: dict[str, Any]) -> list[str]:

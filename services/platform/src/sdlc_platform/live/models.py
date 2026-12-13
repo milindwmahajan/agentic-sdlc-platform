@@ -209,6 +209,21 @@ class OpenAIProvider:
         )
 
 
+class InvalidAnthropicOutput(GateError):
+    """Keep billing metadata even when a completed response cannot be used."""
+
+    def __init__(self, message, result):
+        super().__init__(message)
+        self.result = result
+
+
+def _unique_fields(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return value
+
+
 class AnthropicProvider:
     def generate(self, request: ModelRequest, api_key: str) -> ModelResponse:
         response = post(
@@ -230,11 +245,6 @@ class AnthropicProvider:
             input_tokens=response.get("usage", {}).get("input_tokens"),
             output_tokens=response.get("usage", {}).get("output_tokens"),
         )
-        if response["stop_reason"] != "end_turn":
-            raise GateError("Model response incomplete or refused; refusing partial output")
-        blocks = response["content"]
-        if not blocks or any(b["type"] != "text" for b in blocks):
-            raise GateError("Unexpected Anthropic content; only JSON text is accepted")
         raw = response.get("usage", {})
         inputs = sum(
             raw.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
@@ -246,12 +256,30 @@ class AnthropicProvider:
             "total_tokens": inputs + outputs if outputs is not None and "input_tokens" in raw else None,
             "provider_usage": raw,
         }
-        return ModelResponse(
-            json_object("".join(b["text"] for b in blocks)),
-            response.get("model", request.model),
-            response.get("id"),
-            usage,
-        )
+        result = ModelResponse({}, response.get("model", request.model), response.get("id"), usage)
+        if response.get("stop_reason") != "end_turn":
+            raise InvalidAnthropicOutput(
+                "Model response incomplete or refused; refusing partial output", result
+            )
+        blocks = response.get("content")
+        if not isinstance(blocks, list) or not blocks:
+            raise InvalidAnthropicOutput("Unexpected Anthropic content", result)
+        parts = []
+        for block in blocks:
+            kind = block.get("type") if isinstance(block, dict) else None
+            if kind in ("thinking", "redacted_thinking"):
+                continue
+            if kind != "text" or not isinstance(block.get("text"), str):
+                raise InvalidAnthropicOutput("Unexpected Anthropic content", result)
+            parts.append(block["text"])
+        try:
+            # Never extract a favorable subset from prose or conflicting verdicts.
+            value = json.loads(strip_json_fences("".join(parts)), object_pairs_hook=_unique_fields)
+            if not isinstance(value, dict):
+                raise TypeError
+        except (ValueError, TypeError):
+            raise InvalidAnthropicOutput("Expected one Anthropic JSON object", result) from None
+        return ModelResponse(value, result.model, result.response_id, usage)
 
     def check_access(self, model: str, api_key: str, base_url: str | None = None) -> None:
         url = "https://api.anthropic.com/v1/models/" + quote(model, safe="")
@@ -599,20 +627,28 @@ class Model:
                 prompt_version=config.get("prompt_version"),
                 reasoning_effort=selected.get("reasoning_effort"),
             ) as span:
-                result = PROVIDERS[selected["provider"]].generate(
-                    ModelRequest(
-                        selected["model"],
-                        system,
-                        payload,
-                        config["max_output_tokens"],
-                        selected.get("reasoning_effort"),
-                        selected.get("base_url"),
-                        context.get("output_schema")
-                        if isinstance(context.get("output_schema"), dict)
-                        else None,
-                    ),
-                    key,
-                )
+                try:
+                    result = PROVIDERS[selected["provider"]].generate(
+                        ModelRequest(
+                            selected["model"],
+                            system,
+                            payload,
+                            config["max_output_tokens"],
+                            selected.get("reasoning_effort"),
+                            selected.get("base_url"),
+                            context.get("output_schema")
+                            if isinstance(context.get("output_schema"), dict)
+                            else None,
+                        ),
+                        key,
+                    )
+                except InvalidAnthropicOutput as exc:
+                    if role not in ("code_review", "security_review"):
+                        raise
+                    # Empty data fails Review validation and records inconclusive evidence.
+                    result = exc.result
+                    span.set_error(str(exc))
+                    diagnostics.emit("review_response_rejected", role=role, reason=str(exc))
                 span.record_response(result.data, result.usage, result.response_id, result.model)
             diagnostics.emit("model_completed", role=role, duration_ms=diagnostics.elapsed(started))
             return result.data, {

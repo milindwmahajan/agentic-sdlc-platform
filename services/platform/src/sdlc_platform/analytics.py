@@ -32,6 +32,7 @@ _EVENT_BUCKETS: dict[str, tuple[str, str]] = {
     "repairing": ("agent_work", "agent_verify"),
     "publishing": ("agent_work", "agent_verify"),
     "awaiting_plan_approval": ("human_wait", "human_plan_wait"),
+    "awaiting_review_retry": ("human_wait", "human_pr_wait"),
     "pr_opened": ("human_wait", "human_pr_wait"),
     "pr_open_clean": ("human_wait", "human_pr_wait"),
     "pr_behind_base": ("human_wait", "human_pr_wait"),

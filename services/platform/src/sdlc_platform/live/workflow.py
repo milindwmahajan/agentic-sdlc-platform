@@ -15,6 +15,19 @@ with workflow.unsafe.imports_passed_through():
     from .task_contracts import approval_digest
 
 
+def compact_candidate(value):
+    """Send large candidate trees once, preserving exact path set and order."""
+    base = value.get("context", {}).get("files")
+    files = value.get("files")
+    if not base or not files or sum(len(v) for v in files.values()) < 128_000:
+        return value
+    return {
+        **value,
+        "files": {k: None if base.get(k) == v else v for k, v in files.items()},
+        "_base_references": True,
+    }
+
+
 class StopRun(Exception):
     pass
 
@@ -23,6 +36,8 @@ class StopRun(Exception):
 class LiveWorkflow:
     def __init__(self):
         self.s = None
+        self.compact_inputs = False
+        self.retry_authorized = False
         self.cancel_requested = False
         self.reserve_verification = False
         self.pending_discussion = None
@@ -95,6 +110,17 @@ class LiveWorkflow:
                     }
                 )
                 await self.step("discussing_plan", "Planner is responding. Implementation remains paused.")
+            elif cmd["action"] == "retry_reviews" and self.s["state"] == "awaiting_review_retry":
+                if cmd.get("candidate") != self.s["candidate"] or cmd.get("confirmed") is not True:
+                    return {"status": "rejected", "reason": "Confirm paid review of the current candidate"}
+                self.s["retry_authorization"] = {
+                    "candidate": cmd["candidate"],
+                    "actor": cmd.get("actor"),
+                    "revision": self.s["revision"],
+                    "roles": self.s.pop("pending_reviews"),
+                }
+                await self.step("verifying", "Owner authorized one retry of inconclusive reviews.")
+                self.retry_authorized = True
             elif cmd["action"] == "require_manual_merge" and self.s["state"] == "awaiting_checks":
                 self.manual_merge_requested = True
                 self.s["manual_merge_requested"] = True
@@ -188,6 +214,8 @@ class LiveWorkflow:
         if self.cancel_requested:
             self.s["reserved"] -= model_calls
             raise InterruptedError
+        if self.compact_inputs:
+            value = compact_candidate(value)
         result = await workflow.execute_activity(
             name,
             value,
@@ -388,10 +416,49 @@ class LiveWorkflow:
         if not retain:
             self.s["evidence"].extend(review_evidence)
         by_kind = {ev.get("kind"): ev for ev in review_evidence}
+        if workflow.patched("confirm-review-retry-v1"):
+            await self.retry_inconclusive(args, by_kind)
         return by_kind.get("code_review"), by_kind.get("security_review")
+
+    async def retry_inconclusive(self, args, by_kind):
+        roles = ("code_review", "security_review")
+        pending = [k for k in roles if by_kind.get(k, {}).get("status") == "inconclusive"]
+        if (
+            not pending
+            or self.retry_authorized
+            or not self.has_capacity(len(pending))
+            or any(
+                by_kind.get(k, {}).get("status") not in ("passed", "inconclusive")
+                or by_kind[k].get("findings")
+                or by_kind[k].get("candidate") != args["candidate"]
+                for k in roles
+            )
+        ):
+            return
+        self.s["pending_reviews"] = pending
+        await self.step(
+            "awaiting_review_retry", "Review inconclusive. Confirm a paid retry within 24 hours or cancel."
+        )
+        try:
+            await workflow.wait_condition(
+                lambda: self.retry_authorized or self.cancel_requested, timeout=timedelta(hours=24)
+            )
+        except TimeoutError:
+            await self.step("expired", "Review retry was not authorized in time. No PR published.")
+            raise StopRun from None
+        if self.cancel_requested:
+            raise InterruptedError
+        for kind in pending:
+            result = await self.operation("live_review", {**args, "kind": kind}, model_calls=1)
+            original = by_kind[kind]
+            self.s.setdefault("prior_reviews", []).append(original)
+            self.s["evidence"].remove(original)
+            by_kind[kind] = result["evidence"]
+            self.s["evidence"].append(result["evidence"])
 
     @workflow.run
     async def run(self, request: dict) -> dict:
+        self.compact_inputs = workflow.patched("compact-candidate-input-v1")
         review_repair_enabled = workflow.patched("code-review-repair-v1")
         extended_budget = workflow.patched("repair-budget-v2")
         self.reserve_verification = workflow.patched("reserve-verification-v1")

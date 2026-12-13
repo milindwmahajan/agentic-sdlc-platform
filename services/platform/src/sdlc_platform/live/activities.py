@@ -141,6 +141,12 @@ def guarded(fn):
         try:
             from ..repositories.context import require_ready, scope
 
+            if request.get("_base_references") is True:
+                base = request["context"]["files"]
+                request = {
+                    **request,
+                    "files": {k: base[k] if v is None else v for k, v in request["files"].items()},
+                }
             selected_profile = (
                 request.get("_repository_profile")
                 or request.get("context", {}).get("profile")

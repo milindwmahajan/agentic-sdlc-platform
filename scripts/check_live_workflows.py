@@ -176,6 +176,14 @@ async def tests(request: dict):
 
 @activity.defn(name="live_review")
 async def review(request: dict):
+    key = (request["context"]["requirement"], request["kind"])
+    if key[0] == "review retry":
+        CALLS.append(key)
+    if key == ("review retry", "security_review") and CALLS.count(key) == 1:
+        return {
+            "evidence": {"kind": request["kind"], "status": "inconclusive", "candidate": CANDIDATE},
+            "usage": {"role": request["kind"]},
+        }
     blocked = request["context"]["requirement"] == "blocked review" and request["kind"] == "security_review"
     await asyncio.sleep(0.1)
     if request["context"]["requirement"] == "review outage" and request["kind"] == "security_review":
@@ -305,6 +313,22 @@ async def main():
                 "PASS live orchestration: approval binding, deduplication, independent checks, bounded calls",
                 flush=True,
             )
+
+            retry, snapshot = await start(env.client, "review retry")
+            await act(retry, snapshot)
+            paused = await wait(retry, "awaiting_review_retry")
+            assert paused["spent"] == 5 and paused["pending_reviews"] == ["security_review"]
+            assert ("review retry", "publish") not in CALLS
+            wrong = await act(retry, paused, "retry_reviews", candidate="other", confirmed=True)
+            assert wrong["status"] == "rejected"
+            await act(retry, paused, "retry_reviews", candidate=CANDIDATE, confirmed=True)
+            final = await retry.result()
+            assert final["state"] == "pr_opened" and final["spent"] == 6 and not final["reserved"]
+            assert len(final["model_usage"]) == 6 and len(final["prior_reviews"]) == 1
+            assert CALLS.count(("review retry", "security_review")) == 2
+            assert CALLS.count(("review retry", "code_review")) == 1
+            assert CALLS.count(("review retry", "implement")) == 1
+            print("PASS confirmed retry only reruns the inconclusive review", flush=True)
 
             for requirement in ["blocked review", "changed requirement"]:
                 handle, snapshot = await start(env.client, requirement)

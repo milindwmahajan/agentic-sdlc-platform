@@ -29,7 +29,7 @@ RATES = {
 }
 
 
-def estimate_call(record):
+def estimate_call(record, *, unknown_write_tier=None):
     provider = record.get("provider")
     model = re.sub(r"-(?:\d{4}-\d{2}-\d{2}|\d{8})$", "", record.get("model") or "")
     rates = RATES.get(provider, {}).get(model)
@@ -71,6 +71,12 @@ def estimate_call(record):
             base, output, cached = 2.5, 15, 0.25
     if any(type(n) is not int or n < 0 for n in (reads, created, short_writes, long_writes)):
         return None
+    if provider == "openai" and unknown_write_tier and created > short_writes + long_writes:
+        missing = created - short_writes - long_writes
+        if unknown_write_tier == "short":
+            short_writes += missing
+        else:
+            long_writes += missing
     if inputs + outputs != total or reads + created > inputs or created != short_writes + long_writes:
         return None
     ordinary = inputs - reads - created
@@ -91,3 +97,15 @@ def run_cost(run):
         return None
     prices = [estimate_call(record) for record in usage]
     return None if None in prices else sum(prices)
+
+
+def recorded_cost_range(run):
+    """Bound recorded usage only. Never assign a price to unreported calls."""
+    records = run.get("model_usage") or []
+    bounds = []
+    for tier in ("short", "long"):
+        prices = [estimate_call(record, unknown_write_tier=tier) for record in records]
+        if not prices or None in prices:
+            return None
+        bounds.append(sum(prices))
+    return bounds

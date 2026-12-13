@@ -106,12 +106,21 @@ def save_snapshot(snapshot: dict):
                 "SELECT payload FROM run_snapshots WHERE id=%s", (snapshot["id"],)
             ).fetchone()
             old = existing[0] if existing else {}
-            if snapshot["revision"] >= old.get("revision", -1) and old.get("plan_approval") != approval:
-                token = actor.set(approval.get("actor") or {"label": "unknown", "session": None})
-                try:
-                    record(conn, "run:" + snapshot["id"], "approve_plan", approval)
-                finally:
-                    actor.reset(token)
+            for field, action in (
+                ("plan_approval", "approve_plan"),
+                ("retry_authorization", "retry_reviews"),
+            ):
+                decision = snapshot.get(field)
+                if (
+                    decision
+                    and snapshot["revision"] >= old.get("revision", -1)
+                    and old.get(field) != decision
+                ):
+                    token = actor.set(decision.get("actor") or {"label": "unknown", "session": None})
+                    try:
+                        record(conn, "run:" + snapshot["id"], action, decision)
+                    finally:
+                        actor.reset(token)
         conn.execute(
             """INSERT INTO run_snapshots(id,revision,payload) VALUES (%s,%s,%s)
             ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,payload=excluded.payload,

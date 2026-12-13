@@ -56,8 +56,15 @@ class Command(BaseModel):
     command_id: UUID
     expected_revision: int = Field(ge=0)
     action: Literal[
-        "approve_plan", "cancel", "revise", "accept_review", "discuss_plan", "require_manual_merge"
+        "approve_plan",
+        "cancel",
+        "revise",
+        "accept_review",
+        "discuss_plan",
+        "require_manual_merge",
+        "retry_reviews",
     ]
+    confirmed: bool = Field(default=False, strict=True)
     plan_digest: str | None = Field(default=None, max_length=64)
     message: str | None = Field(default=None, min_length=1, max_length=2000)
     candidate: str | None = Field(default=None, max_length=100)
@@ -616,14 +623,18 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
 
 def _run_summary(snapshot: dict) -> dict:
     from .analytics import classify_stop_reason
-    from .analytics_pricing import run_cost
+    from .analytics_pricing import recorded_cost_range, run_cost
 
     state = trace_overlay(pr_overlay(snapshot))
     reason = classify_stop_reason(state)
     if reason and state.get("state") == "needs_attention":
         state = {**state, "stop_reason": {"code": reason[0], "label": reason[1]}}
     if state.get("model_usage"):
-        state = {**state, "estimated_cost_usd": run_cost(state)}
+        state = {
+            **state,
+            "estimated_cost_usd": run_cost(state),
+            "recorded_cost_range_usd": recorded_cost_range(state),
+        }
     return state
 
 
@@ -723,7 +734,11 @@ async def apply_command(run_id: str, body: Command, request: Request):
     # Workflow-level command deduplication checks payload equality, unlike a blind update-ID replay.
     from .auth import actor
 
-    result = await handle.execute_update("act", {**body.model_dump(mode="json"), "actor": actor.get()})
+    if body.action == "retry_reviews" and not (await live_status()).get("ready"):
+        raise HTTPException(503, "Live runner unavailable. Review retry paused.")
+    # Keep command fingerprints from before retry confirmation was added.
+    command = body.model_dump(mode="json", exclude={"confirmed"} if body.action != "retry_reviews" else set())
+    result = await handle.execute_update("act", {**command, "actor": actor.get()})
     if result["status"] == "rejected":
         raise HTTPException(409, result["reason"])
     return result

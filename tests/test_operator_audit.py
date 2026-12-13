@@ -121,6 +121,20 @@ def test_audit_export_integrity_and_snapshot_attribution(client):
         digest({"previous_digest": events[0]["previous_digest"], "payload": events[0]["payload"]})
         == events[0]["digest"]
     )
+    state.update(
+        revision=state["revision"] + 1,
+        retry_authorization={
+            "actor": {"label": "Reviewer"},
+            "candidate": "abc",
+            "roles": ["security_review"],
+        },
+    )
+    save_snapshot(state)
+    save_snapshot(state)
+    bundle = client.get("/v1/runs/audit-fixture/audit-bundle").json()["bundle"]
+    assert bundle["retry_authorization"] == state["retry_authorization"]
+    assert len(bundle["governance_events"]) == 2
+    assert bundle["governance_events"][-1]["payload"]["action"] == "retry_reviews"
     changed = deepcopy(value)
     changed["bundle"]["run"]["state"] = "merged"
     assert digest(changed["bundle"]) != changed["integrity"]["digest"]

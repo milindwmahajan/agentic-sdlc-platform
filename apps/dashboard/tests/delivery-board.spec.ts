@@ -279,3 +279,16 @@ test('external ticket identity follows a run from its board card to its evidence
  await history.getByRole('button',{name:'Open run, approvals & evidence'}).click();
  await expect(page.getByRole('link',{name:/Linear · OPS-42/})).toHaveAttribute('href',ticket.url);
 });
+
+test('retry only missing reviews with explicit authorization bound to the commit',async({page})=>{
+ const candidate='a'.repeat(40);
+ const paused=run('live-review','awaiting_review_retry',{candidate,pending_reviews:['code_review'],revision:6,spent:5,recorded_cost_range_usd:[0.21,0.32]});
+ await open(page,{runs:[paused],items:[]});
+ await page.locator('[data-run-id="live-review"]').click();
+ await page.getByRole('button',{name:'Open run, approvals & evidence'}).click();
+ await expect(page.getByText(/Recorded usage only/)).toContainText('$0.2100 – $0.3200');
+ await expect(page.getByRole('region',{name:'Retry failed run'})).toHaveCount(0);
+ const request=page.waitForRequest(r=>r.url().endsWith('/commands'));
+ await page.getByRole('button',{name:'Authorize 1 paid review call and retry'}).click();
+ expect((await request).postDataJSON()).toMatchObject({action:'retry_reviews',confirmed:true,candidate,expected_revision:6});
+});
