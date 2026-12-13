@@ -44,7 +44,10 @@ def inspect(gh, run):
     if run.get("repository") != gh.repo or not run.get("pr"):
         raise GateError("Run has no PR in the configured repository")
     pr = gh.call("GET", f"pulls/{int(run['pr']['number'])}")
-    if pr["base"]["ref"] != profile()["branch"] or pr["head"]["repo"]["full_name"].lower() != gh.repo.lower():
+    if (
+        pr["base"]["ref"] != profile()["branch"]
+        or (pr["head"].get("repo") or {}).get("full_name", "").lower() != gh.repo.lower()
+    ):
         raise GateError("PR repository or target branch changed; inspect GitHub manually")
     base = gh.call("GET", "git/ref/heads/" + profile()["branch"])["object"]["sha"]
     return pr, classify(pr, base, run["base"], run["candidate"])

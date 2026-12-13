@@ -118,6 +118,10 @@ for metric definitions and safety boundaries.
 
 ### Epic planning and execution queue
 
+**Manually merged tickets** can be linked from Runs → Already merged on GitHub? Link the PR. Select the approved, stopped live run. Include its single BL-xxxxxxxx ticket identifier in the PR description. Check the delivered scope against the approved revision, enter the PR number and full head commit SHA, then confirm. Studio verifies the repository, target branch, head and merge ancestry on GitHub. It records a delivery event and blocks duplicate retries. The original automation result stays in the audit bundle. Epic acceptance remains a separate decision.
+
+**FastAPI test isolation** uses a preflight check for direct monkeypatch and patch.object calls on app.state in new test_*.py files. Save the original store, install a fresh one, and restore it in a finally block. If the affected fixture belongs to the independent tests, Studio pauses for review to protect those tests.
+
 **Inconclusive reviews** can pause new live workflows for up to 24 hours. Open the affected run from the Delivery Board to confirm the displayed number of paid calls or cancel. Studio holds the repository slot while waiting. One retry is available when the remaining budget covers the missing reviews, the commit matches, and neither reviewer reported a blocking finding. The retry keeps the original plan, implementation, tests, and successful review. Publication still requires both approvals. The audit bundle includes earlier inconclusive results and the authorization. Closed runs cannot resume this way.
 
 **Cost estimates** use the local price catalog. When OpenAI reports cache writes without their duration, the run shows a range using short and long retention rates. This range only covers recorded usage. Unconfirmed calls can add charges. Anthropic review responses rejected during parsing retain their reported token counts.

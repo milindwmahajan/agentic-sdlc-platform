@@ -341,6 +341,13 @@ class LiveWorkflow:
             self.s["verification_failures"] = failures
             if not failures:
                 return files
+            if any(f.get("code") == "STATE-FIXTURE" and f.get("path") in protected_tests for f in failures):
+                await self.step(
+                    "needs_attention",
+                    "Independent test fixture can corrupt application state. Its setup is protected. "
+                    "Review the fixture before retrying. No repair call was charged.",
+                )
+                raise StopRun
             if stop_stalled and stalled_repair(previous_failures, failures, previous_files, files):
                 await self.step(
                     "needs_attention",
@@ -362,6 +369,17 @@ class LiveWorkflow:
                     "Repair skipped. The call limit cannot cover another repair and all required verification.",
                 )
                 raise StopRun
+            if self.reserve_verification:
+                # Report the effective limit, accounting for prior calls and mandatory checks.
+                max_cycles = min(
+                    max_cycles,
+                    self.s["cycle"]
+                    + self.s["budget"]
+                    - self.s["spent"]
+                    - self.s["reserved"]
+                    - int(pending_tests)
+                    - 2,
+                )
             test_failures = acceptance_repair_failures(failures, protected_tests)
             repair_activity = "live_test_repair" if test_failures else "live_repair"
             repair_agent = "independent test author" if test_failures else "development agent"

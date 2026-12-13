@@ -113,3 +113,48 @@ def candidate_hazards(files):
                     }
                 )
     return findings[:20]
+
+
+STATE_FIXTURE_GUIDANCE = (
+    "Starlette state uses dynamic attributes. pytest monkeypatch or mock.patch on app.state "
+    "can delete the shared store on teardown. Save the original store in the fixture, "
+    "assign a fresh store directly and restore the original in a finally block around yield. "
+    "Do not change application state handling to fix fixture cleanup."
+)
+
+
+def state_fixture_issues(files, baseline):
+    """Identify direct dynamic attribute patches in new FastAPI tests only."""
+    if not any("FastAPI(" in text for path, text in baseline.items() if path.endswith(".py")):
+        return []
+    issues = []
+    for path, text in files.items():
+        if path in baseline or not path.endswith(".py") or not path.split("/")[-1].startswith("test_"):
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue  # sandbox formatter reports syntax errors
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"setattr", "delattr", "object"}
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in {"monkeypatch", "patch"}
+                and node.args
+                and isinstance(node.args[0], ast.Attribute)
+                and node.args[0].attr == "state"
+                and isinstance(node.args[0].value, ast.Name)
+                and node.args[0].value.id == "app"
+            ):
+                issues.append(
+                    {
+                        "path": path,
+                        "line": node.lineno,
+                        "column": node.col_offset + 1,
+                        "code": "STATE-FIXTURE",
+                        "summary": STATE_FIXTURE_GUIDANCE,
+                    }
+                )
+    return issues

@@ -32,7 +32,13 @@ from .policy import (
     verify_evidence,
 )
 from .providers import GitHub
-from .repair_context import REPAIR_TEST_CHECKS, candidate_hazards, reported_test_failures
+from .repair_context import (
+    REPAIR_TEST_CHECKS,
+    STATE_FIXTURE_GUIDANCE,
+    candidate_hazards,
+    reported_test_failures,
+    state_fixture_issues,
+)
 from .sandbox import CodeCheckError, image_id, supports_repair_focus, verify
 from .task_contracts import CREATE_TASK, contract_for, select_contract
 
@@ -246,6 +252,10 @@ def model_context(context: dict, files: dict | None = None):
             "must have exactly one title field. Do not confuse request and response field rules."
         ),
         "state_and_unicode_guidance": (
+            "For Starlette/FastAPI, never use monkeypatch.setattr(app.state, ...) or patch.object(app.state, ...). "
+            "Starlette stores attributes outside __dict__. Use a fixture that saves original = app.state.task_store, "
+            "sets a fresh store, yields inside try, and restores app.state.task_store = original in finally. "
+            "Do not change production state management to work around test teardown. "
             "Do not rebind shared collection objects that tests or dependencies import directly; clear in place "
             "under their lock, or use consistent application-instance state access. Valid emoji test strings "
             "must use actual Unicode scalar values, not UTF-16 surrogate pairs in Python literals."
@@ -531,13 +541,17 @@ def live_preflight(request: dict) -> dict:
         raise GateError("Execution policy or image changed; approve a new run")
     try:
         files = verify(request["files"], context["files"], "preflight", normalize=True)
-        return {"files": files, "issues": []}
+        issues = (
+            state_fixture_issues(files, context["files"]) if adapter(context["profile"]) == PYTHON else []
+        )
+        return {"files": files, "issues": issues}
     except CodeCheckError as exc:
         return {"files": exc.files, "issues": exc.issues}
 
 
 def repair_feedback(failures, files):
     guidance = {
+        "STATE-FIXTURE": STATE_FIXTURE_GUIDANCE,
         "E501": "Line exceeds repository length limit. Split string literals into shorter adjacent literals "
         "inside parentheses, accounting for indentation. Parentheses around an unchanged long literal "
         "do not fix it. Wrap comments/docstrings without altering behavior.",

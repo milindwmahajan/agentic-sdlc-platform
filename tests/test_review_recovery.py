@@ -225,3 +225,39 @@ def test_early_trace_has_no_dangling_parent(monkeypatch):
         pass
     assert "parent_run_id" not in tree.call_args.kwargs
     assert "trace_id" not in tree.call_args.kwargs
+
+
+def test_fixture_preflight_protects_state_and_review_budget(monkeypatch):
+    from sdlc_platform.live.repair_context import state_fixture_issues
+
+    path = "tests/test_generated.py"
+    files = {
+        path: 'monkeypatch.setattr(app.state,"task_store",store)',
+        "tests/test_bad.py": "def :",
+        "README.md": "",
+    }
+    assert not state_fixture_issues(files, {})
+    baseline = {"src/main.py": "app = FastAPI()"}
+    assert not state_fixture_issues(files, {**baseline, **files})
+    issues = state_fixture_issues(files, baseline)
+    assert issues[0]["code"] == "STATE-FIXTURE"
+    monkeypatch.setattr(flow.workflow, "patched", lambda _: True)
+    wf = flow.LiveWorkflow()
+    wf.s = {"spent": 5, "budget": 7, "reserved": 0, "cycle": 2}
+    wf.operation = AsyncMock(return_value={"files": files, "issues": issues})
+    wf.step = AsyncMock()
+    with pytest.raises(flow.StopRun):
+        asyncio.run(wf.checked_candidate({}, files, [path]))
+    assert wf.operation.call_count == 1
+    assert wf.step.call_args.args[0] == "needs_attention"
+
+
+def test_terminal_persist_replay_does_not_export_twice(monkeypatch):
+    client = Mock()
+    monkeypatch.setattr(tracing, "_get_client", lambda: client)
+    monkeypatch.setattr(tracing, "_completed_exports", tracing.OrderedDict.fromkeys(range(512)))
+    snapshot = {"id": "trace-run", "state": "needs_attention", "mode": "live", "revision": 4}
+    first = tracing.sync_snapshot_feedback(snapshot)
+    assert first and tracing.sync_snapshot_feedback(snapshot) == first
+    client.update_run.assert_called_once()
+    assert len(tracing._completed_exports) == 512

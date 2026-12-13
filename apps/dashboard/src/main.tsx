@@ -19,6 +19,7 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import {TicketIntake} from "./TicketIntake";
 import {PRLifecycle, type PRStatus} from "./PRLifecycle";
+import {ManualMerge} from "./ManualMerge";
 import {RunRetry} from "./RunRetry";
 import {Backlog} from "./Backlog";
 import { MergeSettings } from "./MergeSettings";
@@ -37,6 +38,10 @@ type Evidence = {
   criteria?: string[];
 };
 type Run = {
+  approved_plan?:string;
+  approved_revision?:number;
+  backlog_item_id?:string;
+  automation_state?:string;
   estimated_cost_usd?: number | null;
   recorded_cost_range_usd?: [number, number] | null;
   pending_reviews?: string[];
@@ -864,10 +869,10 @@ function App() {
                 <div id="run-progress" tabIndex={-1} className="journey panel">
                   <div className="section-title"><h2>Workflow progress</h2><span>Generation {run.generation}</span></div>
                   {isLive && lastEvent && <p className="helper">
-                    {label(run.state)} · {lastEvent.message}
+                    {label(run.automation_state || run.state)} · {lastEvent.message}
                     {elapsedSeconds>0 && <span> · {elapsedSeconds}s through latest event</span>}
                   </p>}
-                  {["cancelled", "expired", "needs_attention"].includes(run.state) ? <p className="journey-paused">{stoppedReason(run)}</p> :
+                  {run.automation_state ? <p role="status">Delivered through a verified GitHub merge. The automated workflow stopped before publication.</p> : ["cancelled", "expired", "needs_attention"].includes(run.state) ? <p className="journey-paused">{stoppedReason(run)}</p> :
                   <ol className="stages" aria-label="Workflow progress">{stages.map((name, i) => <li key={name} className={i < stage || journeyComplete ? "done" : i === stage ? "current" : ""} aria-current={i === stage && !journeyComplete ? "step" : undefined}><span>{i < stage || journeyComplete ? "✓" : String(i + 1).padStart(2, "0")}</span><strong>{name}</strong></li>)}</ol>}
                 </div>
                 {run.state==="needs_attention" && run.stop_reason && recoveryAdvice[run.stop_reason.code] &&
@@ -890,7 +895,8 @@ function App() {
                   {isLive && <p className="run-provenance">Repository: {run.repository}<br />Base: {run.base || "Reading repository…"}</p>}
                   {run.pr && <div className="pr-unified-stack">
                     <PRSummary run={run} />
-                    <PRLifecycle key={run.id} run={run} onSelect={(id)=>{setSelected(id);setRun(null);}}/>
+                    {run.automation_state ? <p>Manually linked merge · <code>{run.pr_lifecycle?.merge_commit_sha}</code>. Automation stopped at {label(run.automation_state)}. Original test and review records are unchanged.</p> :
+                      <PRLifecycle key={run.id} run={run} onSelect={(id)=>{setSelected(id);setRun(null);}}/>}
                     <div className={"approval " + (["merged","pr_merged"].includes(run.state) ? "pr-success" : "")}>
                       <p>{["merged","pr_merged"].includes(run.state) ? "GitHub merge confirmed. Repository deployment status is not verified here." : run.state==="merge_unconfirmed" ? "Merge outcome is unconfirmed. Check GitHub before taking further action; do not blindly retry." : ["awaiting_checks","merging"].includes(run.state) ? "Automatic merge is authorized for this run. The controller checks GitHub CI, current policy, exact commit and branch rules before merging." : "Local tests and agent reviews passed. Check GitHub CI and complete human review before merging; this dashboard does not claim CI or merge has completed."}</p>
                       {run.merge_result&&<p>Merge commit: <code>{run.merge_result.sha}</code></p>}
@@ -936,6 +942,8 @@ function App() {
                         Authorize {run.pending_reviews.length} paid review {run.pending_reviews.length === 1 ? "call" : "calls"} and retry
                       </button>
                     </div>}
+                  {isLive && !run.pr && !run.recovery_run_id && run.approved_plan && run.repository && run.backlog_item_id && run.approved_revision && ["needs_attention","expired","cancelled"].includes(run.state) &&
+                    <ManualMerge key={run.id+":"+run.revision} run={run} disabled={!online || busy} onLinked={()=>setError("")}/>}
                   <RunRetry key={run.id} run={run} online={online && liveStatus.diskStatus !== "blocked"} busy={busy} onOpenRun={(id) => { setSelected(id); setRun(null); }} />
                   <div className="budget"><span>{isLive ? "Execution call limit (discussion tracked separately)" : "Simulation budget"} <b>{Math.max(0, run.budget - run.spent - run.reserved)} {isLive ? "calls" : "units"} available</b></span><meter min={0} max={run.budget} value={run.spent + run.reserved} aria-label={isLive ? "Spent and reserved execution calls" : "Spent and reserved simulation budget"} /></div>
                   {run.workflow_status &&

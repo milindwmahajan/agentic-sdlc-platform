@@ -85,6 +85,12 @@ def operation(request):
 
 def scoped_operation(request):
     try:
+        if request["action"] == "pr_reconcile":
+            from ..prs.reconcile import reconcile
+
+            return reconcile(
+                request["run_id"], request["number"], request["expected_head"], request["expected_revision"]
+            )
         if request["action"] == "repository_doctor":
             from ..repositories.doctor import run
 

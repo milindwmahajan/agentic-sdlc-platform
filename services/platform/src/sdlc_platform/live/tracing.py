@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -164,10 +165,16 @@ def scrub(value: Any, *, mode: str = "scrubbed", max_str: int = 65536) -> Any:
     return _scrub_string(str(value), max_str)
 
 
+# Temporal can persist a terminal snapshot once for the state transition and
+# again when all update handlers finish. Only cache successful trace writes.
+_completed_exports: OrderedDict[tuple, tuple[str, ...]] = OrderedDict()
+
+
 def reset_client() -> None:
     global _client_cache
     _client_cache = None
     _root_dotted_orders.clear()
+    _completed_exports.clear()
 
 
 def _get_client() -> Client | None:
@@ -505,6 +512,10 @@ def sync_snapshot_feedback(snapshot: dict[str, Any]) -> list[str]:
         return []
     run_id = snapshot["id"]
     state = snapshot.get("state")
+    export_key = (run_id, state, snapshot.get("revision"), project_name())
+    exported = _completed_exports.get(export_key)
+    if exported is not None:
+        return list(exported)
     emitted: list[str] = []
     try:
         approval = snapshot.get("plan_approval")
@@ -610,6 +621,10 @@ def sync_snapshot_feedback(snapshot: dict[str, Any]) -> list[str]:
             1.0 if snapshot.get("pr") else 0.0,
         )
         emitted.append("pr_published")
+        if snapshot.get("revision") is not None:
+            _completed_exports[export_key] = tuple(emitted)
+            if len(_completed_exports) > 512:
+                _completed_exports.popitem(last=False)
         return emitted
     except Exception as exc:  # noqa: BLE001 -- feedback errors must never abort persistence
         _emit_failure(exc)

@@ -292,3 +292,30 @@ test('retry only missing reviews with explicit authorization bound to the commit
  await page.getByRole('button',{name:'Authorize 1 paid review call and retry'}).click();
  expect((await request).postDataJSON()).toMatchObject({action:'retry_reviews',confirmed:true,candidate,expected_revision:6});
 });
+
+test('manual merge confirmation resets on edit and preserves the stopped run',async({page})=>{
+ const sha='c'.repeat(40);
+ const stopped=run('live-stopped','needs_attention',{approved_plan:'plan',backlog_item_id:'abc12345-1234',approved_revision:1,revision:5,pr:null});
+ await open(page,{runs:[stopped],items:[]});
+ await page.locator('[data-run-id="live-stopped"]').click();
+ await page.getByRole('button',{name:'Open run, approvals & evidence'}).click();
+ await page.getByText('Already merged on GitHub? Link the PR').click();
+ const number=page.getByLabel('PR number',{exact:true});
+ const confirm=page.getByLabel(/I verified this PR delivers/);
+ const link=page.getByRole('button',{name:'Verify and link merged PR'});
+ await number.fill('12');
+ await expect(link).toBeDisabled();
+ await page.getByLabel(/PR head commit SHA/).fill(sha);
+ await confirm.check();
+ await number.fill('13');
+ await expect(confirm).not.toBeChecked();
+ await confirm.check();
+ await page.route('**/pr/reconcile',async route=>{
+   expect(route.request().postDataJSON()).toEqual({number:13,expected_head:sha,expected_revision:5,confirmed:true});
+   Object.assign(stopped,{automation_state:'needs_attention',state:'pr_merged',pr:{number:13,url:'https://github.com/team/service/pull/13',candidate:sha},pr_lifecycle:{state:'pr_merged',head:sha,merge_commit_sha:'d'.repeat(40)}});
+   await route.fulfill({json:{state:'pr_merged'}});
+ });
+ await link.click();
+ await expect(page.getByText(/Manually linked merge/)).toBeVisible();
+ await expect(page.getByRole('button',{name:'Retry attempt'})).toHaveCount(0);
+});
