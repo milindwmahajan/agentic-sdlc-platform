@@ -624,7 +624,7 @@ function App() {
         {["runs","epics","health"].includes(workspace) && liveStatus.checkedAt && <p className="helper" aria-label="Paid work readiness">
           {online && liveStatus.ready && liveStatus.diskStatus!=="blocked" ? "Runner configured" : "Paid work unavailable"}
           {" · "}{liveStatus.freeGiB===undefined?"Free space unknown":Math.floor(liveStatus.freeGiB*100)/100+" GiB free"} · 2 GiB minimum · Status read {liveStatus.checkedAt}
-          {!online?" · Offline, status may be stale":!liveStatus.ready?" · "+liveStatus.reason:""}
+          {!online?" · Offline, status may be stale":!liveStatus.ready && workspace==="epics" && liveStatus.diskStatus!=="blocked"?" · "+liveStatus.reason:""}
         </p>}
         {showGuide && (
           <GettingStarted
