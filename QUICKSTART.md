@@ -40,6 +40,11 @@ For the included pilot starter, `uv run python scripts/build_sandbox.py /absolut
 checks the locally inspected manifest hashes and prints the image ID. If those hashes differ, stop and
 review the dependency runtime instead of bypassing the check. Existing installations retain their
 configured runtime; `scripts/update_python_runtime.py` upgrades only its trusted harness.
+After rebuilding and restarting the local stack, send a repository preflight with its current revision,
+`baseline: true` and `use_configured_runtime: true` to `POST /v1/repositories/preflight`.
+Run this with no active work in that repository. The preflight adopts the configured runtime only
+after its offline baseline passes, while retaining the repository's existing execution limits.
+
 
 ### Optional Node/TypeScript runtime
 

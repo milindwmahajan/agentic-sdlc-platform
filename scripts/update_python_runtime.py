@@ -21,8 +21,22 @@ if not match:
 subprocess.run(["docker", "tag", match[1], "sdlc-runtime-base:local"], check=True)
 with tempfile.TemporaryDirectory(prefix="sdlc-runtime-") as temp:
     build = Path(temp)
+    # Keep the harness capability metadata shared with fresh Python builds.
+    labels = [
+        line
+        for line in (root / "deploy/sandbox/Dockerfile").read_text().splitlines()
+        if line.startswith("LABEL sdlc.")
+    ]
     (build / "Dockerfile").write_text(
-        "FROM sdlc-runtime-base:local\nCOPY harness.py normalize.py /opt/\nUSER 10001:10001\n"
+        "\n".join(
+            (
+                "FROM sdlc-runtime-base:local",
+                "COPY harness.py normalize.py /opt/",
+                *labels,
+                "USER 10001:10001",
+                "",
+            )
+        )
     )
     for name in ("harness.py", "normalize.py"):
         (build / name).write_bytes((root / "deploy/sandbox" / name).read_bytes())
