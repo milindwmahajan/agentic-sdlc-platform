@@ -57,6 +57,26 @@ def observe(run_id, value):
     return value
 
 
+def manual_delivery(state, observation):
+    if (
+        observation
+        and observation.get("manual_pr")
+        and observation.get("state") == "pr_merged"
+        and not observation.get("error")
+        and observation["repository"] == state.get("repository")
+        and observation["ticket"] == state.get("backlog_item_id")
+        and observation["approved_revision"] == state.get("approved_revision")
+    ):
+        return {
+            **state,
+            "automation_state": state["state"],
+            "state": "pr_merged",
+            "pr": observation["manual_pr"],
+            "pr_lifecycle": observation,
+        }
+    return state
+
+
 def overlay(state):
     if not state or (not state.get("pr") and state.get("mode") != "live"):
         return state
@@ -64,12 +84,8 @@ def overlay(state):
         recovery = conn.execute(
             "SELECT run_id FROM pr_recoveries WHERE parent_id=%s ORDER BY base LIMIT 1", (state["id"],)
         ).fetchone()
-        row = (
-            conn.execute("SELECT payload FROM pr_observations WHERE run_id=%s", (state["id"],)).fetchone()
-            if state.get("pr")
-            else None
-        )
-    result = dict(state)
+        row = conn.execute("SELECT payload FROM pr_observations WHERE run_id=%s", (state["id"],)).fetchone()
+    result = manual_delivery(dict(state), row[0] if row else None)
     if row:
         result["pr_lifecycle"] = row[0]
         if not row[0].get("error") and state["state"] in ("pr_opened", "merged"):
@@ -89,6 +105,10 @@ def enqueue(parent, observation, request, run_id, *, backlog_item_id=None):
     with connection() as conn:
         locked(conn)
         conn.execute("SELECT pg_advisory_xact_lock(7392407)")
+        if conn.execute(
+            "SELECT 1 FROM pr_observations WHERE run_id=%s AND payload ? 'manual_pr'", (parent,)
+        ).fetchone():
+            raise GateError("This ticket already has a verified manual merge. Retry blocked.")
         # One recovery per original run: failures remain visible and cannot silently spend again.
         old = conn.execute("SELECT run_id FROM pr_recoveries WHERE parent_id=%s", (parent,)).fetchone()
         if old:

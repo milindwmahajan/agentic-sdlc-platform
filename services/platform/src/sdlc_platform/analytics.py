@@ -10,6 +10,7 @@ from fastapi import APIRouter, Query
 from .analytics_alerts import activity_report
 from .analytics_pricing import estimate_call
 from .live.policy import verify_evidence, with_pr_verification
+from .prs.store import manual_delivery
 from .repositories.context import selected
 from .repositories.models import PILOT
 from .storage import connection
@@ -164,7 +165,7 @@ def source(scope="active", limit=10000):
         ).fetchall()
     runs = []
     for payload, observation, recovery in rows[:limit]:
-        value = dict(payload)
+        value = manual_delivery(dict(payload), observation)
         if recovery:
             value["recovery_run_id"] = recovery
         if observation:

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .backlog.store import Conflict, locked
 from .domain import digest
 from .governance import attribution, record
+from .prs.store import manual_delivery
 from .storage import connection
 
 router = APIRouter(prefix="/v1/product-owner")
@@ -135,7 +136,7 @@ def overview(c):
     ):
         if run.get("mode") != "live":
             continue
-        r = dict(run)
+        r = manual_delivery(dict(run), observation)
         if observation and not observation.get("error") and r["state"] in {"pr_opened", "merged"}:
             r["state"] = observation["state"]
             r["pr_lifecycle"] = {

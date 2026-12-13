@@ -3,6 +3,13 @@
 from ..storage import connection
 from .store import Conflict, approved
 
+# Only a verified manual delivery can override a stopped workflow.
+_OBSERVATION_APPLIES = """(s.payload->>'state' IN ('pr_opened','merged') OR
+    (p.payload ? 'manual_pr' AND p.payload->>'state'='pr_merged'
+     AND p.payload->>'repository'=s.payload->>'repository'
+     AND p.payload->>'ticket'=s.payload->>'backlog_item_id'
+     AND p.payload->>'approved_revision'=s.payload->>'approved_revision'))"""
+
 
 def validate(c, item):
     rows = c.execute(
@@ -48,10 +55,10 @@ def blockers(c, item):
             result.append(f"{name}: dependency is {target['state']}")
             continue
         merged = c.execute(
-            """SELECT 1 FROM run_snapshots s LEFT JOIN pr_observations p ON p.run_id=s.id
+            f"""SELECT 1 FROM run_snapshots s LEFT JOIN pr_observations p ON p.run_id=s.id
             WHERE s.payload->>'backlog_item_id'=%s AND s.payload->>'approved_revision'=%s
             AND (s.payload->>'state'='pr_merged' OR
-                 (s.payload->>'state' IN ('pr_opened','merged') AND p.payload->>'state'='pr_merged'
+                 ({_OBSERVATION_APPLIES} AND p.payload->>'state'='pr_merged'
                   AND p.payload->>'error' IS NULL))
             AND s.payload->>'mode'='live' LIMIT 1""",
             (edge["item_id"], str(edge["revision"])),
@@ -133,7 +140,7 @@ def queue(repository):
             elif i["state"] == "approved" and not reasons:
                 state = "ready_to_start"
             run = c.execute(
-                """SELECT COALESCE(CASE WHEN s.payload->>'state' IN ('pr_opened','merged')
+                f"""SELECT COALESCE(CASE WHEN {_OBSERVATION_APPLIES}
                     AND p.payload->>'error' IS NULL THEN p.payload->>'state' END,s.payload->>'state'), s.id
                 FROM run_snapshots s LEFT JOIN pr_observations p ON p.run_id=s.id
                 WHERE s.payload->>'backlog_item_id'=%s AND s.payload->>'approved_revision'=%s

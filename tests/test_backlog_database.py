@@ -259,3 +259,111 @@ def test_direct_handoff_rejects_changed_plan_policy_and_pins_current_policy():
             "SELECT repository_profile FROM ticket_intakes WHERE id=%s", (result["id"],)
         ).fetchone()
     assert saved == (profile,)
+
+
+def test_verified_manual_delivery_is_idempotent_and_bound(monkeypatch):
+    import asyncio
+    from unittest.mock import Mock
+
+    from sdlc_platform import analytics
+    from sdlc_platform.backlog.dependencies import blockers, queue
+    from sdlc_platform.live.policy import GateError
+    from sdlc_platform.prs import reconcile, routes
+    from sdlc_platform.prs import store as prs
+    from sdlc_platform.repositories.context import scope
+    from sdlc_platform.storage import get_snapshot, save_snapshot
+    from sdlc_platform.tickets.broker import scoped_operation
+
+    item = approved()
+    key = item["id"]
+    run = {
+        "id": "test-" + key,
+        "revision": 6,
+        "mode": "live",
+        "repository": "o/r",
+        "candidate": None,
+        "state": "needs_attention",
+        "backlog_item_id": key,
+        "approved_revision": 1,
+        "approved_plan": "digest",
+        "plan_digest": "digest",
+        "base": "a" * 40,
+    }
+    save_snapshot(run)
+    head = "b" * 40
+    marker = "BL-" + key[:8]
+    pr = {
+        "number": 7,
+        "merged": True,
+        "merged_at": "2026-12-12T12:00:00Z",
+        "merge_commit_sha": "c" * 40,
+        "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+        "head": {"sha": head, "repo": {"full_name": "o/r"}},
+        "body": marker,
+    }
+    gh = Mock(repo="o/r")
+    comparison = {"status": "ahead"}
+    gh.call.side_effect = lambda method, path: (
+        pr
+        if path.startswith("pulls/")
+        else comparison
+        if path.startswith("compare/")
+        else {"object": {"sha": "d" * 40}}
+    )
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(reconcile, "GitHub", lambda: nullcontext(gh))
+
+    async def broker(request, args):
+        return scoped_operation(args)
+
+    monkeypatch.setattr(routes, "broker", broker)
+
+    def link(**extra):
+        body = routes.ManualMerge(
+            **{"number": 7, "expected_head": head, "expected_revision": 6, "confirmed": True, **extra}
+        )
+        return asyncio.run(routes.reconcile(run["id"], body, None))
+
+    with scope({"repository": "o/r", "branch": "main"}):
+        assert "error" in link(expected_revision=4)
+        assert "error" in link(expected_head="a" * 40)
+        pr["body"] = marker + " BL-deadbeef"
+        assert "error" in link()
+        pr["body"] = marker
+        comparison["status"] = "diverged"
+        assert "error" in link()
+        comparison["status"] = "ahead"
+        with connection() as c:
+            c.execute(
+                "UPDATE backlog_items SET payload=jsonb_set(payload,'{approved_revision}','2') WHERE id=%s",
+                (key,),
+            )
+        assert "error" in link()
+        with connection() as c:
+            store.write(c, item)
+        dependent = {"repository": "o/r", "draft": {"blocked_by": [{"item_id": key, "revision": 1}]}}
+        with connection() as c:
+            assert blockers(c, dependent)
+        result = link()
+        assert result["state"] == "pr_merged" and link() == result
+        assert get_snapshot(run["id"]) == run
+        assert prs.overlay(run)["automation_state"] == "needs_attention"
+        assert prs.overlay(run)["pr"]["number"] == 7
+        assert queue("o/r")[0]["group"] == "completed"
+        assert analytics.source()[0][0]["state"] == "pr_merged"
+        with connection() as c:
+            assert not blockers(c, dependent)
+            assert (
+                c.execute(
+                    "SELECT count(*) FROM governance_events WHERE resource=%s", ("run:" + run["id"],)
+                ).fetchone()[0]
+                == 1
+            )
+        with pytest.raises(GateError, match="Retry blocked"):
+            prs.enqueue(run["id"], {}, {}, "retry")
+        pr["number"] = 8
+        assert "error" in link(number=8)
+        with connection() as c:
+            c.execute("DELETE FROM backlog_items WHERE id=%s", (key,))
+        assert "error" in link(number=8)

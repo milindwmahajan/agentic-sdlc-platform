@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -43,4 +45,19 @@ async def retry(run_id: str, body: RetryRequest, request: Request):
         raise HTTPException(422, "Explicit confirmation required before paid planning")
     return await broker(
         request, {"action": "run_retry", "run_id": run_id, "expected_revision": body.expected_revision}
+    )
+
+
+class ManualMerge(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    number: int = Field(gt=0)
+    expected_head: str = Field(pattern=r"^[a-f0-9]{40}$")
+    expected_revision: int = Field(ge=1)
+    confirmed: Literal[True]
+
+
+@router.post("/v1/runs/{run_id}/pr/reconcile")
+async def reconcile(run_id: str, body: ManualMerge, request: Request):
+    return await broker(
+        request, {"action": "pr_reconcile", "run_id": run_id, **body.model_dump(exclude={"confirmed"})}
     )
