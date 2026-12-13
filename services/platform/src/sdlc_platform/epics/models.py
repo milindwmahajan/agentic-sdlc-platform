@@ -53,6 +53,19 @@ class Proposal(BaseModel):
     risks: list[Risk] = Field(default_factory=list, max_length=12)
     rationale: str = Field(default="", max_length=2000)
 
+    def related_scope(self, key: str) -> list[dict]:
+        """Bound context to the approved proposal, including independent sibling routes."""
+        return [
+            {
+                "key": other.key,
+                "title": other.draft.title,
+                "requirement_excerpt": other.draft.requirement[:300],
+                "depends_on": [edge.key for edge in other.blocked_by],
+            }
+            for other in self.tickets
+            if other.key != key
+        ]
+
     @model_validator(mode="after")
     def graph(self):
         graph = {t.key: [d.key for d in t.blocked_by] for t in self.tickets}

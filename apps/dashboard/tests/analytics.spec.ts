@@ -212,3 +212,32 @@ test('engineering alerts follow the selected window and remember local threshold
   expect(contents).toContain('"Independent review blocked publication.\rSee workflow details."');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
+
+test('compares local evaluation files only for matching suites and cases', async ({page}) => {
+  await page.route('**/v1/**', route => route.fulfill({json: route.request().url().includes('/analytics') ? result('live') : []}));
+  await page.goto('/#analytics');
+  await page.getByText('Compare evaluation reports').click();
+  const input = page.getByLabel('Evaluation reports', {exact:true});
+  const file = (name:string, score:number, id:string) => {
+    const row = {suite:'planner_quality', mode:'live-local', model:'local', total:1, trials:1,
+      cases:[{id}], execution_verified:false, pass_at_1:score, pass_pow_k:score};
+    return {name, mimeType:'application/json', buffer:Buffer.from(JSON.stringify({
+      gates:{passed:false},results:[row,{...row,suite:'repair_loop'}]
+    }))};
+  };
+  const base = file('base.json',0,'a');
+  await input.setInputFiles([base,file('next.json',100,'a')]);
+  const table = page.getByRole('table',{name:'next.json'});
+  await expect(table).toContainText('+100.0 pp');
+  await expect(table).toContainText('Unverified');
+  await expect(table).toContainText('Unknown');
+  await page.getByText('Swap baseline').click();
+  await expect(page.getByRole('table',{name:'base.json'})).toContainText('-100.0 pp');
+  await input.setInputFiles([base,file('next.json',100,'b')]);
+  await expect(table).not.toContainText(' pp');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.getByText('Clear reports').click();
+  await expect(table).toHaveCount(0);
+  await input.setInputFiles({...base,buffer:Buffer.from('{}')});
+  await expect(page.getByText(/Could not read reports/)).toBeVisible();
+});

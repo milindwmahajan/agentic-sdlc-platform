@@ -59,6 +59,7 @@ class ExternalTicket(BaseModel):
     updated_at: str
     repository: str
     epic_risks: list[dict] = Field(default_factory=list)
+    epic_scope: dict | None = None
     open: bool = True
     backlog_item_id: str | None = None
     approved_revision: int | None = None

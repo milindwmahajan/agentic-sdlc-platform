@@ -851,3 +851,6 @@ kbd {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;padd
 .stage-bar-row {display:grid;grid-template-columns:1fr auto;gap:5px 12px;font-size:13px;}
 .stage-track {grid-column:1/-1;background:var(--surface-raised);height:8px;border-radius:4px;overflow:hidden;}
 .stage-track i {display:block;background:var(--running);height:100%;}
+
+.analytics-workspace .evaluation-input { max-width: 100%; }
+.analytics-workspace .evaluation-name { overflow-wrap: anywhere; }

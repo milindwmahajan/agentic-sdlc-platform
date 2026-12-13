@@ -265,6 +265,8 @@ def model_context(context: dict, files: dict | None = None):
         payload["recovery"] = context["recovery"]
     if context.get("epic_risks"):
         payload["epic_risks"] = context["epic_risks"]
+    if context.get("epic_scope"):
+        payload["approved_epic_snapshot"] = context["epic_scope"]
     stack_spec = get_adapter(adapter(context.get("profile", {})))
     payload["stack_guidance"] = stack_spec.format_guidance(context.get("profile", {}))
     if not stack_spec.include_python_state_guidance:
@@ -339,6 +341,8 @@ def live_prepare(request: dict) -> dict:
         context["recovery"] = recovery
     if request.get("_external_ticket"):
         context["external_ticket"] = request["_external_ticket"]
+        if scope_snapshot := getattr(selected_ticket, "epic_scope", None):
+            context["epic_scope"] = scope_snapshot
         if request["_external_ticket"].get("epic_risks"):
             context["epic_risks"] = request["_external_ticket"]["epic_risks"]
     if "_merge_policy" in request:
@@ -801,12 +805,40 @@ def live_tests(request: dict) -> dict:
     return {"evidence": evidence, "focused": True} if focused else {"evidence": evidence}
 
 
+def contract_review_hints(context: dict, files: dict) -> list[dict]:
+    """Flag possible extension conflicts in new Python tests, never decide correctness."""
+    profile = context.get("profile", {})
+    hints = []
+    for path, content in sorted(files.items()):
+        if (
+            path in context["files"]
+            or not is_test(path, adapter(profile), profile.get("workspace_root", ""))
+            or not path.endswith(".py")
+        ):
+            continue
+        for number, line in enumerate(content.splitlines(), 1):
+            if re.match(
+                r"\s*assert\s+(?:len\((?:parameters|params)\)\s*==\s*\d+|set\((?:parameters|params)\)\s*==\s*\{)",
+                line,
+            ):
+                reason = "Closed parameter list"
+            elif re.match(r"\s*for\s+[^:]+in\s+paths\.items\(\)", line):
+                reason = "Check whether this assertion applies to every route"
+            else:
+                continue
+            hints.append({"path": path, "line": number, "reason": reason})
+            if len(hints) == 8:
+                return hints
+    return hints
+
+
 @guarded
 def live_review(request: dict) -> dict:
     kind = request["kind"]
     if kind not in {"code_review", "security_review"}:
         raise GateError("Unknown review role")
     review_context = dict(request["context"])
+    hints = contract_review_hints(review_context, request["files"]) if kind == "code_review" else []
     if review_context.get("retrieval_enabled"):
         review_context["base"] = {"sha": request["candidate"]}
         review_context["files"] = request["files"]
@@ -818,6 +850,7 @@ def live_review(request: dict) -> dict:
         prompts.get_prompt(kind).instructions,
         {
             **model_context(review_context, request["files"]),
+            **({"contract_review_hints": hints} if hints else {}),
             "baseline_source": {
                 p: c
                 for p, c in request["context"]["files"].items()

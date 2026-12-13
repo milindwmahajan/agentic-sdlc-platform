@@ -550,7 +550,7 @@ def configuration() -> dict:
         "max_calls": p["max_calls"],
         "max_repairs": p["max_repairs"],
         "max_context_bytes": p["max_context_bytes"],
-        "prompt_version": "python-v26-commit-context",
+        "prompt_version": "python-v27-epic-contracts",
     }
 
 
@@ -596,6 +596,13 @@ def model_payload(context: dict, limit: int) -> str:
     payload = serialize()
     if len(payload.encode()) <= limit:
         return payload
+    # Advisory context must never crowd out the current ticket or mandatory source.
+    for field in ("contract_review_hints", "approved_epic_snapshot"):
+        if field in body:
+            del body[field]
+            payload = serialize()
+            if len(payload.encode()) <= limit:
+                return payload
     if optional is None:
         raise GateError("Model context exceeds the approved limit")
 

@@ -225,6 +225,20 @@ def test_materialize_attaches_epic_risks_and_live_prepare_forwards_them(
 
     ticket_obj = as_ticket(second_item)
     assert len(ticket_obj.epic_risks) == 2
+    assert first_item["epic_scope"] == {
+        "revision": 2,
+        "current_key": "T1",
+        "siblings": [
+            {
+                "key": "T2",
+                "title": "Read item",
+                "requirement_excerpt": "Read stored item safely.",
+                "depends_on": ["T1"],
+            }
+        ],
+    }
+    assert ticket_obj.epic_scope == second_item["epic_scope"]
+    assert ticket_obj.epic_scope["siblings"][0]["key"] == "T1"
 
     # Unblock T2 by recording a confirmed merge for T1 before live_prepare
     with connection() as c:
@@ -319,7 +333,7 @@ def test_materialize_attaches_epic_risks_and_live_prepare_forwards_them(
             "title": ticket_obj.title,
             "requirement": ticket_obj.body,
             "criteria": ticket_obj.acceptance_criteria,
-            "_external_ticket": ticket_obj.model_dump(),
+            "_external_ticket": {**ticket_obj.model_dump(), "epic_scope": {"current_key": "forged"}},
             "_model_config": {
                 "roles": {
                     r: {"provider": "openai", "model": "gpt-4.1"}
@@ -336,6 +350,26 @@ def test_materialize_attaches_epic_risks_and_live_prepare_forwards_them(
     assert len(prep["context"]["epic_risks"]) == 2
     mc = activities.model_context(prep["context"])
     assert len(mc["epic_risks"]) == 2
+    assert mc["approved_epic_snapshot"] == second_item["epic_scope"]
+
+
+def test_extension_conflicts_only_flag_new_tests():
+    closed = "assert len(parameters) == 3\nassert set(parameters) == {'status','offset','limit'}"
+    context = {"files": {"tests/test_original.py": closed}}
+    files = {
+        **context["files"],
+        "src/api.py": closed,
+        "tests/test_status.py": closed,
+        "tests/test_search.py": "for path, methods in paths.items():\n    assert not other_q",
+        "tests/test_valid.py": "assert {'status','offset','limit'} <= parameters.keys()\nassert set(response) == {'id'}",
+    }
+    hints = activities.contract_review_hints(context, files)
+    assert [(h["path"], h["line"]) for h in hints] == [
+        ("tests/test_search.py", 1),
+        ("tests/test_status.py", 1),
+        ("tests/test_status.py", 2),
+    ]
+    assert len(activities.contract_review_hints(context, {"tests/test_many.py": (closed + "\n") * 10})) == 8
 
 
 def test_epic_architect_evaluators_and_live_runner(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -65,3 +65,12 @@ def test_oversized_legacy_payload_never_dispatches(monkeypatch):
     )
     with pytest.raises(GateError, match="approved limit"):
         models.Model().complete("code_review", "review", {"source": {"a": "required"}})
+
+
+def test_advisory_context_can_never_block_an_otherwise_fitting_ticket():
+    core = {"source": {"x": "original"}, "criteria": ["preserve"]}
+    snapshot = {**core, "approved_epic_snapshot": {"siblings": ["🚀"]}}
+    request = {**snapshot, "contract_review_hints": [{"path": "tests/test_example.py"}]}
+    for expected in (snapshot, core):
+        limit = len(json.dumps(expected, ensure_ascii=False).encode())
+        assert json.loads(models.model_payload(request, limit)) == expected

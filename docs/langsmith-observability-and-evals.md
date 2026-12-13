@@ -124,3 +124,9 @@ uv run python scripts/harvest_eval_case.py --project agentic-sdlc-platform --lim
 Without `--execute-sandbox`, execution suites record `execution_verified: false` and `not_run` execution metadata. Their execution scores are zero, not passing tests. Dry-run static fixture checks have their own metric and may pass the CI fixture gate, but `promotion_ready` remains false. Live execution suites without sandbox evidence fail promotion gates. These fixture results must not be presented as model benchmark results.
 
 Unknown pricing, invalid prices, or total tokens without an input/output split produce an unknown cost. Unknown-cost rows are excluded from cost-based Pareto ranking. Supply a reviewed pricing file for custom providers; provider bills remain authoritative.
+
+## Compare evaluation reports locally
+
+Run `uv run python scripts/run_evals.py --suite all --mode dry-run --json-out /tmp/evals.json` to generate an offline fixture report. In **Analytics → Compare evaluation reports**, select one or two JSON files up to 5 MiB each. The viewer reads them in the browser without uploading them or starting model calls. Clear the files or leave Analytics to discard the comparison.
+
+The first file is the baseline. Swap it to reverse the comparison. Pass@1 estimates the success rate of a single trial, averaged across cases. The all-trials column shows the share of cases that passed every trial. Changes are in percentage points. A dash means a value is unavailable or no unique baseline row matches the suite, mode, execution flag, case IDs and trial count. Check the actual dataset and prompt revisions before attributing a difference to a model. Imported gate results are self-reported. A passing fixture gate cannot establish live model performance.
