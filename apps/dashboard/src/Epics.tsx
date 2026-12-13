@@ -55,8 +55,19 @@ export function Epics({active,runs,onBacklog,onOpenRun,initialEpicId}:{active:bo
  useEffect(()=>{
   if(!unsaved)return;
   function warn(event:BeforeUnloadEvent){event.preventDefault();event.returnValue=true;}
+  function confirmSwitch(event:Event){
+   if(!window.confirm('Switching repositories will discard unsaved epic changes. Switch anyway?')){
+    event.preventDefault();
+    return;
+   }
+   window.removeEventListener('beforeunload',warn);
+  }
   window.addEventListener('beforeunload',warn);
-  return ()=>window.removeEventListener('beforeunload',warn);
+  window.addEventListener('sdlc-repository-changing',confirmSwitch);
+  return ()=>{
+   window.removeEventListener('beforeunload',warn);
+   window.removeEventListener('sdlc-repository-changing',confirmSwitch);
+  };
  },[unsaved]);
  useEffect(()=>{
   if(!active){setPaid(false);setReviewed(false);return;}

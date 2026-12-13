@@ -13,7 +13,7 @@ import {Icon} from "./Icon";
 import {Select} from "./Select";
 import {SystemHealth} from "./SystemHealth";
 import {Repositories} from "./Repositories";
-import {defaultRepository, planApprovalLabel, selectedRepository, type PlanApprovalMode} from "./repository";
+import {defaultRepository, planApprovalLabel, selectedRepository, selectRepository, type PlanApprovalMode} from "./repository";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
@@ -276,11 +276,11 @@ function App() {
   const online = connection === "online";
   function openOwnerTarget(t:{target:'epic'|'ticket'|'run';id:string;repository:string}) {
     if(t.repository!==selectedRepository()) {
-      sessionStorage.setItem('sdlc.owner-target',JSON.stringify(t));
-      sessionStorage.setItem('sdlc.repository',t.repository);
-      localStorage.setItem('sdlc.repository',t.repository);
-      window.location.hash=t.target==='epic'?'epics':t.target==='ticket'?'backlog':'runs';
-      window.location.reload();return;
+      selectRepository(t.repository,()=>{
+        sessionStorage.setItem('sdlc.owner-target',JSON.stringify(t));
+        window.location.hash=t.target==='epic'?'epics':t.target==='ticket'?'backlog':'runs';
+      });
+      return;
     }
     if(t.target==='epic')openEpic(t.id);
     else if(t.target==='ticket'){setBoardTicket(t.id);navigate('backlog');}
