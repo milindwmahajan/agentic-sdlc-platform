@@ -265,6 +265,22 @@ def test_api_validators_lifespan_middleware_and_routes(monkeypatch: pytest.Monke
         with scope({"repository": "org/draft", "registry_status": "draft"}):
             st_draft = client.get("/v1/live/status").json()
             assert st_draft["ready"] is False and "passing preflight" in st_draft["reason"]
+            with monkeypatch.context() as blocked:
+                blocked.setattr(
+                    api,
+                    "runner_health",
+                    lambda: {
+                        "ready": False,
+                        "disk_status": "blocked",
+                        "reason": "Less than 2 GiB free disk space.",
+                    },
+                )
+                status = client.get("/v1/live/status").json()
+                assert (
+                    not status["ready"]
+                    and "disk space" in status["reason"]
+                    and "passing preflight" in status["reason"]
+                )
 
         with monkeypatch.context() as p_eff:
             p_eff.setattr(api, "model_catalog", lambda **kw: (_ for _ in ()).throw(GateError("bad cat")))

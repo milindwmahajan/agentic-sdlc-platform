@@ -300,6 +300,11 @@ def test_distinct_run_failure_categories(monkeypatch):
         ("Implementation rejected: Implementation must include new unit tests", "missing_unit_tests"),
         ("Implementation rejected: protected file", "implementation_policy"),
         ("Less than 2 GiB free disk space", "disk_space"),
+        (
+            "Execution budget cannot cover planning, implementation, tests and both reviews",
+            "verification_budget",
+        ),
+        ("Execution call limit reached after code-review repair; no PR published.", "verification_budget"),
         ("Base changed; create a new run", "base_changed"),
         ("Test-agent response schema rejected: missing", "test_author_schema"),
         ("Test-agent file policy rejected: Existing tests are immutable", "test_author_policy"),

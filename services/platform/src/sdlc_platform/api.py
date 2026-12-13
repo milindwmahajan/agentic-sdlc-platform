@@ -341,7 +341,10 @@ async def live_status():
     if selected:
         value["repository"] = selected["repository"]
         if selected["registry_status"] != "ready":
-            value.update(ready=False, reason="Selected repository needs a passing preflight before paid work")
+            reason = "Selected repository needs a passing preflight before paid work"
+            if value.get("disk_status") == "blocked":
+                reason = f"{value['reason']} {reason}"
+            value.update(ready=False, reason=reason)
     return value
 
 

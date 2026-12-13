@@ -88,6 +88,8 @@ def classify_stop_reason(run: dict) -> tuple[str, str] | None:
     if code in STOP_LABELS:
         return code, STOP_LABELS[code]
     for prefix, code in (
+        ("execution budget cannot cover", "verification_budget"),
+        ("execution call limit reached after code-review repair", "verification_budget"),
         ("base changed;", "base_changed"),
         ("test-agent response schema rejected", "test_author_schema"),
         ("test-agent file policy rejected", "test_author_policy"),
