@@ -24,7 +24,7 @@ test('onboard, preflight, select and bind API requests to ready repository',asyn
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
  await page.getByLabel('Active repository',{exact:true}).selectOption('team/python-app');
  await expect(page.getByLabel('Active repository',{exact:true})).toHaveValue('team/python-app');
- expect(profiles()).toContain('team/python-app');
+ await expect.poll(profiles).toContain('team/python-app');
 });
 test('editing invalidates preflight and requires saving before checking again',async({page})=>{
  await fixture(page);await page.getByRole('button',{name:'Existing pilot · ready · v1'}).click();
@@ -127,4 +127,28 @@ test('Manage selects active repo for editing and surfaces exact 422 validation e
  await page.getByLabel('GitHub repository slug').fill('team/missing-name');
  await page.getByRole('button',{name:'Save repository draft'}).click();
  await expect(page.getByRole('alert')).toContainText('display_name: String should have at least 1 character');
+});
+
+test('canceling a repository switch preserves the draft and request scope', async ({page})=>{
+ await fixture(page);
+ await page.route('**/v1/repositories',route=>route.fulfill({json:[
+  {slug:'example/task-tracker-pilot',status:'ready'},
+  {slug:'team/other',status:'ready'},
+ ]}));
+ await page.route('**/v1/epics',route=>{
+  return route.fulfill({json:{epics:[],queue:[]}});
+ });
+ await page.getByRole('button',{name:'Epics & Queue',exact:true}).click();
+ await page.getByLabel('Epic title').fill('Draft in pilot');
+ await page.evaluate(()=>window.dispatchEvent(new Event('sdlc-repositories-updated')));
+ const picker=page.getByLabel('Active repository',{exact:true});
+ await expect(picker.locator('option[value="team/other"]')).toHaveCount(1);
+ page.once('dialog',dialog=>dialog.dismiss());
+ await picker.selectOption('team/other');
+ await expect(picker).toHaveValue('example/task-tracker-pilot');
+ await expect(page.getByLabel('Epic title')).toHaveValue('Draft in pilot');
+ const request=page.waitForRequest('**/v1/epics');
+ await page.getByRole('button',{name:'Refresh epics'}).click();
+ expect((await request).headers()['x-sdlc-repository']).toBe('example/task-tracker-pilot');
+ expect(await page.evaluate(()=>sessionStorage.getItem('sdlc.repository'))).not.toBe('team/other');
 });

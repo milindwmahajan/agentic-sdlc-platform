@@ -77,6 +77,7 @@ aside {position:sticky;top:0;height:100dvh;overflow-y:auto;background:var(--side
 .aside-bottom small {display:block;margin-top:6px;}
 main {width:100%;min-width:0;max-width:none;margin:0;padding:0 28px 24px;}
 .topbar {display:flex;align-items:center;gap:14px;min-height:72px;border-bottom:1px solid var(--border);margin-bottom:26px;}
+.quick-start-trigger {display:inline-flex;align-items:center;gap:6px;white-space:nowrap;}
 .location {font-size:11px;color:var(--muted);white-space:nowrap;}
 .breadcrumb {padding:0 7px;color:var(--subtle);}
 .repository-switcher {margin-left:auto;min-width:0;max-width:330px;}
@@ -379,7 +380,7 @@ fieldset:disabled .select-control select {cursor:not-allowed;opacity:.65;backgro
 .epic-layout nav [aria-current=true] {border-color:var(--primary);background:var(--brand-soft);}
 .epic-fields {border:0;margin:0;padding:0;min-width:0;}
 .epic-ticket {border:1px solid var(--border);background:var(--surface-raised);border-radius:12px;padding:18px;margin:16px 0;}
-.epic-workspace input:not([type=checkbox]),.epic-workspace textarea {width:100%;}
+.epic-workspace input:not([type=checkbox]):not([type=radio]),.epic-workspace textarea {width:100%;}
 .epic-workspace .actions {margin-block:12px;}
 .epic-queue-item {display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,1fr);gap:20px;border-top:1px solid var(--border);padding:18px 0;}
 .epic-queue-item .actions {align-items:end;}
@@ -397,7 +398,14 @@ fieldset:disabled .select-control select {cursor:not-allowed;opacity:.65;backgro
 .epic-stepper li {padding:12px;border-bottom:3px solid var(--border);font-size:13px;font-weight:600;color:var(--muted);}
 .epic-stepper li.done {border-bottom-color:var(--success-dot);color:var(--success);}
 .epic-stepper li.current {border-bottom-color:var(--primary);color:var(--ink);font-weight:700;}
-.authoring-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:20px 0;}
+.planning-method {display:flex;flex-wrap:wrap;gap:8px 24px;border:0;padding:0;margin-top:18px;}
+.planning-method legend {font-weight:700;margin-bottom:10px;}
+.planning-method label {display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px 14px;margin:0;border:1px solid var(--border);border-radius:10px;}
+.planning-method label:has(:checked) {border-color:var(--primary);color:var(--primary);}
+.planning-method input {flex:0 0 16px;width:16px;height:16px;margin:0;accent-color:var(--primary);}
+.authoring-options {display:grid;grid-template-columns:minmax(0,1fr);margin:20px 0;}
+.authoring-card {overflow-wrap:anywhere;}
+.authoring-card button {margin:6px 8px 0 0;}
 .authoring-card,.execution-waves {padding:18px;border:1px solid var(--border);border-radius:14px;background:var(--surface-raised);min-width:0;}
 .authoring-card h3 {margin-top:0;}
 .authoring-card p,.execution-waves p {font-size:13px;}
@@ -442,7 +450,11 @@ fieldset:disabled .select-control select {cursor:not-allowed;opacity:.65;backgro
 
 /* Epic detail: distinguish deliverables from planning risks. */
 .epic-content {min-width:0;}
-.epic-overview {padding:24px;border:1px solid var(--border);border-radius:14px;background:var(--surface-raised);border-top:4px solid var(--primary);}
+.epic-overview {display:block;padding:24px;border:1px solid var(--border);border-radius:14px;background:var(--surface-raised);border-top:4px solid var(--primary);}
+.story-delivery .actions {padding:12px 0;border-bottom:1px solid var(--border);}
+.story-delivery button {max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;}
+.story-delivery .actions span {color:var(--muted);font-size:13px;}
+.story-delivery .actions button:last-child:not(:first-child) {margin-left:auto;}
 .epic-overview h2 {margin:8px 0;overflow-wrap:anywhere;}
 .epic-metrics {display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;}
 .epic-metrics span {padding:6px 12px;border-radius:20px;background:var(--surface);border:1px solid var(--border);font-weight:650;}

@@ -196,3 +196,33 @@ def test_pilot_specific_acceptance_oracle_never_applies_to_another_repository():
     from sdlc_platform.live.task_contracts import CREATE_TASK_CRITERIA, GENERIC, select_contract
 
     assert select_contract(CREATE_TASK_CRITERIA, "team/another-python-app") == GENERIC
+
+
+def test_runtime_refresh_preserves_policy_and_requires_passing_baseline(doctor_fixture, monkeypatch):
+    from sdlc_platform.tickets.broker import operation
+
+    old_image, new_image = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    approved = {"sandbox_image": old_image, "max_calls": 7, "max_repairs": 2, "baseline_tests": 1}
+    seen = []
+    doctor_fixture["status"] = "ready"
+    monkeypatch.setattr(doctor.store, "execution", lambda _: approved)
+    monkeypatch.setattr(doctor, "image_id", lambda: profile().get("sandbox_image") or new_image)
+    monkeypatch.setattr(
+        doctor.store, "doctor_result", lambda slug, rev, report, execution: seen.append(execution) or report
+    )
+    assert doctor.run("team/python-app", 1)["ready"]
+    assert seen[-1]["sandbox_image"] == old_image
+    request = {
+        "action": "repository_doctor",
+        "slug": "team/python-app",
+        "revision": 1,
+        "use_configured_runtime": True,
+    }
+    assert operation(request)["ready"]
+    assert seen[-1]["sandbox_image"] == new_image
+    assert seen[-1]["max_calls"] == 7 and seen[-1]["max_repairs"] == 2
+    assert approved["sandbox_image"] == old_image
+    assert "offline baseline" in operation({**request, "baseline": False})["error"]
+    monkeypatch.setattr(doctor, "verify", lambda *a: [{"kind": "unit_tests", "status": "failed"}])
+    assert "Offline baseline failed" in operation(request)["error"]
+    assert len(seen) == 2

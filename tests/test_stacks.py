@@ -278,9 +278,17 @@ def test_stacks_doctor_routes_and_models_edge_branches(monkeypatch: pytest.Monke
     disabled = asyncio.run(repo_routes.disable(repo_routes.DoctorRequest(slug="o/r", expected_revision=2)))
     assert disabled["status"] == "disabled"
     preflight = asyncio.run(
-        repo_routes.doctor(repo_routes.DoctorRequest(slug="o/r", expected_revision=2), None)
+        repo_routes.doctor(repo_routes.PreflightRequest(slug="o/r", expected_revision=2), None)
     )
     assert preflight["ok"] is True
+    assert "use_configured_runtime" not in preflight["cmd"]
+    refresh = asyncio.run(
+        repo_routes.doctor(
+            repo_routes.PreflightRequest(slug="o/r", expected_revision=2, use_configured_runtime=True),
+            None,
+        )
+    )
+    assert refresh["cmd"]["use_configured_runtime"] is True
 
 
 def test_harness_conformance_validators_fail_closed() -> None:

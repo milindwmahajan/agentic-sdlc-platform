@@ -22,10 +22,12 @@ def probe(gh, path):
         return "unavailable"
 
 
-def run(slug, revision, baseline=True):
+def run(slug, revision, baseline=True, *, use_configured_runtime=False):
     item = store.get(slug)
     if item["revision"] != revision or item["status"] == "disabled":
         raise GateError("Profile changed or disabled; reload before preflight")
+    if use_configured_runtime and not baseline:
+        raise GateError("Changing the approved sandbox requires offline baseline verification")
     RepositoryInput.model_validate({k: item[k] for k in RepositoryInput.model_fields if k in item})
     report = {
         "ready": False,
@@ -36,7 +38,13 @@ def run(slug, revision, baseline=True):
     }
     execution = None
     try:
-        with scope(store.execution(slug)):
+        approved = store.execution(slug)
+        runtime_profile = (
+            {k: v for k, v in approved.items() if k != "sandbox_image"}
+            if use_configured_runtime
+            else approved
+        )
+        with scope(runtime_profile):
             with GitHub() as gh:
                 info = gh.call("GET", "")
                 if info.get("archived") or info.get("disabled"):
@@ -112,7 +120,7 @@ def run(slug, revision, baseline=True):
                 report["checks"].append({"name": "Repository layout and command policy", "status": "passed"})
                 adapter_spec = get_adapter(item["stack_adapter"])
                 execution = {
-                    **store.execution(slug),
+                    **approved,
                     "policy_tree": tree,
                     "baseline_mode": "latest_validated",
                     "manifest_hashes": {
@@ -152,4 +160,6 @@ def run(slug, revision, baseline=True):
             str(exc) if isinstance(exc, GateError) else "Repository data did not pass validation"
         )
         report["checks"].append({"name": "Preflight", "status": "failed", "message": report["message"]})
+    if use_configured_runtime and not report["ready"]:
+        raise GateError(report["message"])
     return store.doctor_result(slug, revision, report, execution if report["ready"] else None)

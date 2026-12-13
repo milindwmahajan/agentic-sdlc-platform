@@ -24,6 +24,10 @@ class DoctorRequest(BaseModel):
     baseline: bool = True
 
 
+class PreflightRequest(DoctorRequest):
+    use_configured_runtime: bool = False
+
+
 async def safe(fn, *args):
     try:
         return await asyncio.to_thread(fn, *args)
@@ -63,7 +67,7 @@ async def disable(body: DoctorRequest):
 
 
 @router.post("/preflight")
-async def doctor(body: DoctorRequest, request: Request):
+async def doctor(body: PreflightRequest, request: Request):
     return await broker(
         request,
         {
@@ -71,5 +75,6 @@ async def doctor(body: DoctorRequest, request: Request):
             "slug": body.slug,
             "revision": body.expected_revision,
             "baseline": body.baseline,
+            **({"use_configured_runtime": True} if body.use_configured_runtime else {}),
         },
     )

@@ -1,4 +1,5 @@
 import React from 'react';
+import {planApprovalLabel, type PlanApprovalMode} from './repository';
 
 type GuideWorkspace = 'epics' | 'backlog' | 'tickets' | 'repositories' | 'models';
 
@@ -6,7 +7,7 @@ type Props = {
   liveReady: boolean;
   liveReason: string;
   activeRepo: string;
-  hasRuns: boolean;
+  approvalMode?: PlanApprovalMode;
   onStartSimulation: () => void;
   onOpenWorkspace: (workspace: GuideWorkspace) => void;
   onDismiss: () => void;
@@ -16,19 +17,19 @@ export function GettingStarted({
   liveReady,
   liveReason,
   activeRepo,
-  hasRuns,
+  approvalMode,
   onStartSimulation,
   onOpenWorkspace,
   onDismiss,
 }: Props) {
   return (
-    <section className="panel getting-started" aria-label="Getting started guide">
+    <section id="quick-start-guide" tabIndex={-1} className="panel getting-started" aria-label="Getting started guide">
       <div className="section-title">
         <div>
           <h2>Start here — how SDLC Studio works</h2>
           <p>
             Try a free simulation first, or connect a repository and model provider for live PR delivery.
-            Human plan approval and manual merge are always enforced.
+            Simulations let you practice approving a plan without starting paid work.
           </p>
         </div>
         <button type="button" onClick={onDismiss}>
@@ -38,9 +39,7 @@ export function GettingStarted({
       <div className="quickstart-grid">
         <article className="quickstart-card">
           <div className="readiness-row">
-            <span className={hasRuns ? 'readiness-dot ready' : 'readiness-dot'} aria-hidden="true">
-              {hasRuns ? '✓' : '1'}
-            </span>
+            <span className="readiness-dot" aria-hidden="true">1</span>
             <h3>Try safely (No cost)</h3>
           </div>
           <p>
@@ -51,7 +50,7 @@ export function GettingStarted({
               Start a free simulation
             </button>
             <button type="button" onClick={() => onOpenWorkspace('epics')}>
-              Explore sample epic
+              Create an epic
             </button>
           </div>
         </article>
@@ -67,7 +66,10 @@ export function GettingStarted({
             Active repo: <code>{activeRepo}</code>
           </p>
           <p className="helper">
-            {liveReady ? 'Live runner ready for approved paid runs.' : liveReason}
+            {liveReady ? 'Live runner ready for paid runs.' : liveReason}
+          </p>
+          <p className="helper">
+            {planApprovalLabel(approvalMode)}
           </p>
           <div className="actions">
             <button type="button" onClick={() => onOpenWorkspace('repositories')}>

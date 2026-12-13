@@ -13,7 +13,7 @@ import {Icon} from "./Icon";
 import {Select} from "./Select";
 import {SystemHealth} from "./SystemHealth";
 import {Repositories} from "./Repositories";
-import {defaultRepository, selectedRepository} from "./repository";
+import {defaultRepository, planApprovalLabel, selectedRepository, selectRepository, type PlanApprovalMode} from "./repository";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
@@ -37,6 +37,7 @@ type Evidence = {
   criteria?: string[];
 };
 type Run = {
+  estimated_cost_usd?: number | null;
   local_verification?: LocalVerification;
   mode?: "simulation" | "live";
   repository?: string;
@@ -254,7 +255,13 @@ function App() {
     finally {setBusy(false);}
   }
   const [issueNumber, setIssueNumber] = useState("");
-  const [liveStatus, setLiveStatus] = useState({ ready: false, reason: "Checking live runner configuration…" });
+  const [liveStatus, setLiveStatus] = useState<{ready:boolean;reason:string;planApprovalMode?:PlanApprovalMode}>({
+    ready: false, reason: "Checking live runner configuration…",
+  });
+  const usesRepositoryApproval = Boolean(issueNumber) || planApprovalMode === "repository_default";
+  const effectivePlanApproval = usesRepositoryApproval
+    ? liveStatus.planApprovalMode
+    : planApprovalMode === "auto_when_clear" ? "auto_when_clear" : "manual";
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [runModeFilter, setRunModeFilter] = useState<"all" | "live" | "simulation">("all");
@@ -269,11 +276,11 @@ function App() {
   const online = connection === "online";
   function openOwnerTarget(t:{target:'epic'|'ticket'|'run';id:string;repository:string}) {
     if(t.repository!==selectedRepository()) {
-      sessionStorage.setItem('sdlc.owner-target',JSON.stringify(t));
-      sessionStorage.setItem('sdlc.repository',t.repository);
-      localStorage.setItem('sdlc.repository',t.repository);
-      window.location.hash=t.target==='epic'?'epics':t.target==='ticket'?'backlog':'runs';
-      window.location.reload();return;
+      selectRepository(t.repository,()=>{
+        sessionStorage.setItem('sdlc.owner-target',JSON.stringify(t));
+        window.location.hash=t.target==='epic'?'epics':t.target==='ticket'?'backlog':'runs';
+      });
+      return;
     }
     if(t.target==='epic')openEpic(t.id);
     else if(t.target==='ticket'){setBoardTicket(t.id);navigate('backlog');}
@@ -310,7 +317,12 @@ function App() {
     const poll = async () => {
       try {
         const [list, , live] = await Promise.all([api("/runs"), api("/health"), api("/live/status").catch(() => ({ ready: false, reason: "Live runner unavailable" }))]);
-        if (!stopped) setLiveStatus({ ready: live.ready === true, reason: live.reason || (live.ready ? "Live runner configured" : "Live execution is not configured") });
+        if (!stopped) setLiveStatus({
+          ready: live.ready === true,
+          reason: live.reason || (live.ready ? "Live runner configured" : "Live execution is not configured"),
+          planApprovalMode: live.plan_approval_mode === "auto_when_clear" || live.plan_approval_mode === "manual"
+            ? live.plan_approval_mode : undefined,
+        });
         if (stopped) return;
         const nextStates = new Map<string, string>(list.map((item: Run) => [item.id, item.state]));
         if (prevRunStates.current !== null) {
@@ -351,18 +363,22 @@ function App() {
   }, [selected]);
   async function create(e: React.FormEvent) {
     e.preventDefault();
-    if(createMode === "live" && !validSelection(catalog,runSelection)) {setError("Choose approved models for every role before starting.");return;}
+    if(createMode === "live" && !issueNumber && !validSelection(catalog,runSelection)) {setError("Choose approved models for every role before starting.");return;}
     setBusy(true);
     setError("");
-    const body = {
+    const requirementFields = {
       title,
       requirement,
-      criteria: criteria
-        .split("\n")
-        .map((x) => x.trim())
-        .filter(Boolean),
-      ...(createMode === "live" ? { issue_number: issueNumber ? Number(issueNumber) : null, model_selection:runSelection, merge_mode:mergeMode, ...(planApprovalMode !== "repository_default" ? { plan_approval_mode: planApprovalMode } : {}) } : { scenario, budget }),
+      criteria: criteria.split("\n").map(x => x.trim()).filter(Boolean),
     };
+    const approvalFields = usesRepositoryApproval
+      ? {expected_plan_approval_mode: effectivePlanApproval}
+      : {plan_approval_mode: effectivePlanApproval};
+    const body = createMode === "simulation"
+      ? {...requirementFields, scenario, budget}
+      : issueNumber
+        ? {issue_number: Number(issueNumber), ...approvalFields}
+        : {...requirementFields, issue_number: null, model_selection: runSelection, merge_mode: mergeMode, ...approvalFields};
     const payload = JSON.stringify({ mode: createMode, ...body });
     const key =
       pendingCreate?.payload === payload
@@ -374,6 +390,7 @@ function App() {
       setSelected(r.id);
       setRun(null);
       setShowForm(false);
+      if (createMode === "simulation" && !guideDismissed) dismissGuide();
       setPendingCreate(null);
       setSearch("");
       setFilter("all");
@@ -409,6 +426,17 @@ function App() {
       setBusy(false);
     }
   }
+  function openRun(id:string) {
+    setSelected(id);
+    setRun(current=>current?.id===id ? current : runs.find(entry=>entry.id===id)??null);
+    navigate("runs");
+    requestAnimationFrame(()=>document.getElementById("run-progress")?.focus());
+  }
+  const firstEvent=run?.events[0];
+  const lastEvent=run?.events.at(-1);
+  const elapsedSeconds=firstEvent && lastEvent
+    ? Math.round((Date.parse(lastEvent.timestamp)-Date.parse(firstEvent.timestamp))/1000)
+    : 0;
   const isLive = run?.mode === "live";
   const approvalLabel = run?.plan_approval_mode === "auto_when_clear" ? "Clear plans may be auto-approved" : run?.plan_approval_mode === "manual" || run?.mode === "simulation" ? "Human plan approval required" : "Plan approval follows the run policy";
   const closed = (r: Run) => ["cancelled", "reviewed", "expired", "pr_opened", "pr_open_clean", "pr_behind_base", "pr_conflicted", "pr_merged", "pr_closed_unmerged", "pr_status_pending", "merged", "merge_unconfirmed"].includes(r.state) || (r.mode === "live" && r.state === "needs_attention");
@@ -433,7 +461,25 @@ function App() {
   const stage = !run ? 0 : run.state === "planning" ? 0 : ["awaiting_plan_approval", "discussing_plan"].includes(run.state) ? 1 : ["implementing", "repairing"].includes(run.state) ? 2 : ["ready_for_review", "reviewed", "pr_opened", "pr_open_clean", "pr_behind_base", "pr_conflicted", "pr_merged", "pr_closed_unmerged", "pr_status_pending", "awaiting_checks", "merging", "merged", "merge_unconfirmed"].includes(run.state) ? 4 : 3;
   const isWorkflowWorkspace = ["epics", "backlog", "tickets", "board", "runs", "analytics"].includes(workspace);
   const activeJourneyIndex = workspace === "epics" ? 0 : workspace === "backlog" || workspace === "tickets" ? 1 : workspace === "analytics" ? 5 : workspace === "board" ? 3 : stage <= 1 ? 2 : stage <= 3 ? 3 : 4;
-  const showGuide = workspace === "runs" && !showForm && (guideForcedOpen || (!guideDismissed && runs.length === 0 && connection === "online"));
+  const showGuide = workspace === "runs" && !showForm && (guideForcedOpen || !guideDismissed);
+  const simulationIsPrimary = showGuide || !liveStatus.ready || (showForm && createMode === "simulation");
+  const focusQuickStart = useRef(false);
+  useEffect(() => {
+    if (showGuide && focusQuickStart.current) {
+      document.getElementById("quick-start-guide")?.focus();
+      focusQuickStart.current = false;
+    }
+  }, [showGuide]);
+  function openQuickStart() {
+    const guide = document.getElementById("quick-start-guide");
+    if (guide) {
+      guide.focus();
+      return;
+    }
+    focusQuickStart.current = true;
+    setGuideForcedOpen(true);
+    navigate("runs");
+  }
   function dismissGuide() {
     setGuideForcedOpen(false);
     setGuideDismissed(true);
@@ -500,10 +546,6 @@ function App() {
             <Icon name="search" />
             Quick jump <kbd>⌘K</kbd>
           </button>
-          <button type="button" className="nav aside-guide-btn" onClick={() => { if (workspace !== "runs") { setGuideForcedOpen(true); navigate("runs"); } else { setGuideForcedOpen(v => !v); } }}>
-            <Icon name="help" />
-            Quick start guide
-          </button>
           <span className={"dot " + connectionColor} />
           {online ? "Local services online" : connectionLabel}
           <small>PostgreSQL · Temporal</small>
@@ -526,6 +568,7 @@ function App() {
           <span className="location">Workspace <span className="breadcrumb">/</span> {workspaceTitle}</span>
           <Repositories mode="compact" onManage={()=>{setManageRepoSlug(selectedRepository());navigate("repositories");}} />
           <button type="button" className="connection" title={`${liveStatus.reason} — Open System health`} onClick={()=>navigate("health")}><span className={"dot " + connectionColor} />{online ? (liveStatus.ready ? "Live runner ready" : "Services connected") : connectionLabel}</button>
+          <button type="button" className="quick-start-trigger" aria-label="Quick start guide" onClick={openQuickStart}><Icon name="help" />Quick start</button>
           <button className="theme-toggle" aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"} onClick={()=>setTheme(theme === "light" ? "dark" : "light")}><Icon name={theme === "light" ? "moon" : "sun"} />{theme === "light" ? "Dark" : "Light"}</button>
         </div>
         <header>
@@ -534,10 +577,21 @@ function App() {
             <h1>{workspaceTitle}</h1>
             <p>{workspaceSubtitle[workspace]}</p>
           </div>
-          <div className="actions">{workspace !== "runs" && <button onClick={()=>navigate("runs")}>Back to Runs</button>}{["runs","board","backlog","tickets","epics"].includes(workspace) && <><button className={workspace === "runs" && liveStatus.ready ? "primary" : undefined} onClick={openLiveForm}>+ Live pilot run</button><button className={workspace === "runs" && !liveStatus.ready ? "primary" : undefined} onClick={() => { if (showForm && createMode === "simulation") { setShowForm(false); } else { openSimulationForm(); } }}>
-            {showForm && createMode === "simulation" ? "Close form" : "+ New simulation"}
+          <div className="actions">{workspace !== "runs" && <button onClick={()=>navigate("runs")}>Back to Runs</button>}{["runs","board","backlog","tickets","epics"].includes(workspace) && <><button className={workspace === "runs" && !simulationIsPrimary ? "primary" : undefined} onClick={openLiveForm}>+ Live pilot run</button><button className={workspace === "runs" && simulationIsPrimary ? "primary" : undefined} onClick={() => { if (showForm && createMode === "simulation") { setShowForm(false); } else { openSimulationForm(); } }}>
+            {showForm && createMode === "simulation" ? "Close form" : "+ Free simulation"}
           </button></>}</div>
         </header>
+        {showGuide && (
+          <GettingStarted
+            liveReady={liveStatus.ready}
+            liveReason={liveStatus.reason}
+            activeRepo={selectedRepository()}
+            approvalMode={liveStatus.planApprovalMode}
+            onStartSimulation={openSimulationForm}
+            onOpenWorkspace={(target) => navigate(target)}
+            onDismiss={dismissGuide}
+          />
+        )}
         {isWorkflowWorkspace && <nav className="journey-strip" aria-label="SDLC journey">{([
           ["epics","Product Goal / Epic","Define a product goal, break it into stories, and review risks"],
           ["backlog","Backlog & Queue","Clarify and approve individual tickets before execution"],
@@ -566,8 +620,8 @@ function App() {
           </div>
         )}
         {workspace === "product-owner" && <ProductOwner onOpen={openOwnerTarget}/>}
-        {workspace === "analytics" && <Analytics onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}}/>}
-        {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
+        {workspace === "analytics" && <Analytics onOpenRun={openRun}/>}
+        {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={openRun} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
         {workspace === "repositories" && <div className="repo-governance-layout"><Repositories mode="workspace" initialSlug={manageRepoSlug} /><MergeSettings request={api}/></div>}
         {showModels && <section className="panel model-profile" aria-label="Model configuration">
           <div className="section-title"><h2>Default model profile</h2><button disabled={busy||modelLoading} onClick={()=>void loadModels()}>Reload profile</button></div>
@@ -587,30 +641,31 @@ function App() {
           {catalog && <ModelProviders catalog={catalog} disabled={busy} onRefresh={() => loadModels()} onMessage={setModelMessage} />}
         </section>}
         {showOperations && <SystemHealth/>}
-        {workspace === "epics" && <Epics initialEpicId={focusEpicId} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}}/>}
-        {showBacklog && <Backlog initialItemId={boardTicket} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}} onEpics={openEpic}/>}
-        {showTickets && <TicketIntake onStarted={()=>{}} onOpenRun={id=>{setSelected(id);setRun(null);navigate("runs");}}/>}
+        <Epics active={workspace === "epics"} runs={runs} initialEpicId={focusEpicId} onOpenRun={openRun} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}}/>
+        {showBacklog && <Backlog initialItemId={boardTicket} onOpenRun={openRun} onEpics={openEpic}/>}
+        {showTickets && <TicketIntake onStarted={()=>{}} onOpenRun={openRun}/>}
         {showForm && (
           <form className="panel form" onSubmit={create}>
             <div className="section-title">
               <h2>{createMode === "live" ? "Start a live pilot requirement" : "Start a simulated requirement"}</h2>
               <span>{createMode === "live" ? `${selectedRepository()} · up to 10 execution + 3 optional discussion calls` : "No credentials needed"}</span>
             </div>
-            {createMode === "live" && <>{!liveStatus.ready && <p className="warning">{liveStatus.reason}</p>}<div className="actions"><button type="button" onClick={()=>navigate("tickets")}>Browse tickets and check readiness</button><button type="button" onClick={fillPilotExample}>Fill pilot example</button><button type="button" onClick={()=>{setTitle("");setRequirement("");setCriteria("");}}>Clear fields</button></div><p>Source and ticket content will be sent to the configured model provider(s). Review the generated plan before allowing implementation. GitHub checks and the approved merge policy are required before merging.</p><label>GitHub issue number (optional)<input type="number" min={1} value={issueNumber} onChange={e => setIssueNumber(e.target.value)} placeholder="Leave blank to use the requirement below" /></label><p>An issue uses its own structured requirement and acceptance criteria, saved model defaults, and manual merge. Use the ticket picker to preview readiness. Fields below apply to standalone requirements.</p></>}
-            {createMode === "live" && <label>Plan approval for this run<Select aria-label="Plan approval for this run" value={planApprovalMode} onChange={e=>setPlanApprovalMode(e.target.value)} disabled={busy}>
-              <option value="repository_default">Use repository policy (default: manual approval)</option>
+            {createMode === "live" && <>{!liveStatus.ready && <p className="warning">{liveStatus.reason}</p>}<div className="actions"><button type="button" onClick={()=>navigate("tickets")}>Browse tickets and check readiness</button><button type="button" onClick={fillPilotExample}>Fill pilot example</button><button type="button" onClick={()=>{setTitle("");setRequirement("");setCriteria("");}}>Clear fields</button></div><p>Source and ticket content will be sent to the configured model provider(s). The plan approval policy below controls when implementation can start. GitHub checks and the approved merge policy are required before merging.</p><label>GitHub issue number (optional)<input type="number" min={1} value={issueNumber} onChange={e => setIssueNumber(e.target.value)} placeholder="Leave blank to use the requirement below" /></label><p>An issue uses its own structured requirement and acceptance criteria, saved model defaults, and manual merge. Use the ticket picker to preview readiness. Leave the issue number blank to enter a standalone requirement.</p></>}
+            {createMode === "live" && !issueNumber && <label>Plan approval for this run<Select aria-label="Plan approval for this run" value={planApprovalMode} onChange={e=>setPlanApprovalMode(e.target.value)} disabled={busy}>
+              <option value="repository_default">Use repository policy</option>
               <option value="manual">Require manual plan approval for this run</option>
               <option value="auto_when_clear">Auto-approve clear plan (0 blocking questions)</option>
-            </Select><small>When auto-approval is enabled, runs pause only if the planner raises blocking questions; sandbox tests, reviews, and manual merge stay required.</small></label>}
-            {createMode === "live" && <label>Merge behavior for this run<Select aria-label="Merge behavior for this run" value={mergeMode} onChange={e=>setMergeMode(e.target.value)} disabled={busy}>
+            </Select><small>When auto-approval is enabled, blocking questions still require a human decision. Sandbox checks and reviews still apply.</small></label>}
+            {createMode === "live" && !issueNumber && <label>Merge behavior for this run<Select aria-label="Merge behavior for this run" value={mergeMode} onChange={e=>setMergeMode(e.target.value)} disabled={busy}>
               <option value="repository_default">Use repository policy (shown in plan approval)</option>
               <option value="manual">Require human review and manual merge for this run</option>
             </Select><small>Automatic merging is possible only when enabled for this repository and explicitly included in the plan you approve.</small></label>}
-            {createMode === "live" && <div className="run-models"><h3>Models for this run</h3><p>Change any role for this run only. The selection is recorded before planning and bound to plan approval. Starting can incur provider charges.</p>
+            {createMode === "live" && !issueNumber && <div className="run-models"><h3>Models for this run</h3><p>Change any role for this run only. The selection is recorded before planning and bound to plan approval. Starting can incur provider charges.</p>
               {modelLoading ? <p role="status">Loading model choices…</p> : catalog && <ModelSettings catalog={catalog} selection={runSelection} onChange={setRunSelection} disabled={busy} />}
               {modelMessage && <p role="status">{modelMessage}</p>}
               <button type="button" disabled={busy||modelLoading} onClick={()=>void loadModels(true)}>Reload saved model profile</button>
             </div>}
+            {(createMode === "simulation" || !issueNumber) && <>
             <label>
               Title
               <input
@@ -639,6 +694,7 @@ function App() {
                 onChange={(e) => setCriteria(e.target.value)}
               />
             </label>
+            </>}
             {createMode === "simulation" && <div className="form-row">
               <label>
                 Scenario
@@ -665,28 +721,21 @@ function App() {
                 />
               </label>
             </div>}
-            <button className="primary" disabled={busy || !online || (createMode === "live" && (!liveStatus.ready || modelLoading || !validSelection(catalog,runSelection)))}>
+            {createMode === "live" && <p className="notice">
+              <strong>{usesRepositoryApproval ? "Repository approval policy" : "Approval policy for this run"}</strong>
+              <span>{planApprovalLabel(effectivePlanApproval)} Starting this run can incur model charges.</span>
+            </p>}
+            <button className="primary" disabled={busy || !online || (createMode === "live" && (!liveStatus.ready || (!issueNumber && (modelLoading || !validSelection(catalog,runSelection)))))}>
               {busy ? "Submitting…" : createMode === "live" ? "Create live run" : "Create simulation"}
             </button>
           </form>
         )}
-        {showGuide && (
-          <GettingStarted
-            liveReady={liveStatus.ready}
-            liveReason={liveStatus.reason}
-            activeRepo={selectedRepository()}
-            hasRuns={runs.length > 0}
-            onStartSimulation={openSimulationForm}
-            onOpenWorkspace={(target) => navigate(target)}
-            onDismiss={dismissGuide}
-          />
-        )}
         {workspace === "runs" && <>
         <div className="metrics">
           <button type="button" className={"metric-card" + (filter === "all" ? " active" : "")} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
-            <small>RECORDED RUNS</small>
+            <small>RECENT RUNS</small>
             <strong>{runs.length}</strong>
-            <span className="metric-note">In this local workspace</span>
+            <span className="metric-note">{runs.length ? `Latest ${runs.length} loaded` : "No runs loaded"}</span>
           </button>
           <button type="button" className={"metric-card" + (filter === "active" ? " active" : "")} aria-pressed={filter === "active"} onClick={() => setFilter("active")}>
             <small>OPEN WORK</small>
@@ -701,7 +750,7 @@ function App() {
           <button type="button" className={"metric-card" + (filter === "closed" ? " active" : "")} aria-pressed={filter === "closed"} onClick={() => setFilter("closed")}>
             <small>REAL MERGES</small>
             <strong>{new Set(runs.filter(r=>r.mode==="live"&&["merged","pr_merged"].includes(r.state)).map(r=>r.pr?.url||r.id)).size}</strong>
-            <span className="metric-note">Platform-confirmed merges</span>
+            <span className="metric-note">Platform-confirmed in loaded history</span>
           </button>
         </div>
         <div className="workbench">
@@ -728,7 +777,7 @@ function App() {
                 </p>
                 <div className="actions empty-actions">
                   <button type="button" className="primary" onClick={openSimulationForm}>Start simulation</button>
-                  <button type="button" onClick={() => navigate("epics")}>Explore sample epic</button>
+                  <button type="button" onClick={() => navigate("epics")}>Create an epic</button>
                 </div>
               </div>
             ) : (
@@ -775,14 +824,17 @@ function App() {
                 {!selected && (
                   <div className="actions empty-actions">
                     <button type="button" className="primary" onClick={openSimulationForm}>Start simulation</button>
-                    <button type="button" onClick={() => { setGuideForcedOpen(true); }}>Quick start guide</button>
                   </div>
                 )}
               </div>
             ) : (
               <>
-                <div className="journey panel">
+                <div id="run-progress" tabIndex={-1} className="journey panel">
                   <div className="section-title"><h2>Workflow progress</h2><span>Generation {run.generation}</span></div>
+                  {isLive && lastEvent && <p className="helper">
+                    {label(run.state)} · {lastEvent.message}
+                    {elapsedSeconds>0 && <span> · {elapsedSeconds}s through latest event</span>}
+                  </p>}
                   {["cancelled", "expired", "needs_attention"].includes(run.state) ? <p className="journey-paused">{stoppedReason(run)}</p> :
                   <ol className="stages" aria-label="Workflow progress">{stages.map((name, i) => <li key={name} className={i < stage || journeyComplete ? "done" : i === stage ? "current" : ""} aria-current={i === stage && !journeyComplete ? "step" : undefined}><span>{i < stage || journeyComplete ? "✓" : String(i + 1).padStart(2, "0")}</span><strong>{name}</strong></li>)}</ol>}
                 </div>
@@ -832,6 +884,7 @@ function App() {
                     <span>
                       Repairs <b>{run.cycle}</b>
                     </span>
+                    {isLive && !!run.model_usage?.length && <span>Estimated run cost <b>{run.estimated_cost_usd==null?'Pricing incomplete':'$'+run.estimated_cost_usd.toFixed(4)}</b></span>}
                     {isLive && !!run.model_usage?.length && <span>Reported tokens <b>{run.model_usage.reduce((sum, u) => sum + (typeof u.usage?.total_tokens === "number" ? u.usage.total_tokens : 0), 0).toLocaleString()}</b></span>}
                   </div>
                   {isLive && run.discussion_enabled && <p className="helper">Discussion calls: {run.discussion_spent ?? 0}/{run.discussion_budget}. Completed or reserved calls: {run.spent + run.reserved + (run.discussion_spent ?? 0)}.</p>}
@@ -973,7 +1026,7 @@ function App() {
                     )}
                   </div>
                 )}
-                {isLive && !!run.verification_failures?.length && <div className="panel"><h2>Verification failures</h2><p>Pre-publication checks. Repeated failures on unchanged inputs can stop repair early.</p><ul>{run.verification_failures.map((failure, i) => <li key={i}>{failure.code ? `${failure.path}:${failure.line} · ${failure.code}` : failure.kind}<pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{failure.summary}</pre></li>)}</ul></div>}
+                {isLive && !!run.verification_failures?.length && <div className="panel"><h2>Verification failures</h2><p>Review the failed checks and the latest repair in Run timeline before starting a paid retry.</p><p>Pre-publication checks. Repeated failures on unchanged inputs can stop repair early.</p><ul>{run.verification_failures.map((failure, i) => <li key={i}>{failure.code ? `${failure.path}:${failure.line} · ${failure.code}` : failure.kind}<pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{failure.summary}</pre></li>)}</ul></div>}
                 {isLive && !!run.model_usage?.length && <div className="panel"><h2>Model usage</h2><p>Reported tokens per completed call. Failed calls may incur usage not reported here.</p><ul>{run.model_usage.map((u, i) => <li key={i}>{label(u.role)} · {u.provider || "model provider"} / {u.model} · {u.usage.total_tokens ?? "unknown"} tokens</li>)}</ul></div>}
                 <div className="panel">
                   <div className="section-title">
@@ -1039,11 +1092,11 @@ function App() {
         runs={runs}
         theme={theme}
         onNavigate={(id) => { if (id === "models") void loadModels(); navigate(id as Workspace); }}
-        onSelectRun={(id) => { setSelected(id); setRun(null); navigate("runs"); }}
+        onSelectRun={openRun}
         onNewSimulation={openSimulationForm}
         onNewLive={openLiveForm}
         onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
-        onOpenGuide={() => { setGuideForcedOpen(true); navigate("runs"); }}
+        onOpenGuide={openQuickStart}
       />
     </div>
   );

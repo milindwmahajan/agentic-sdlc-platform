@@ -4,8 +4,9 @@ test('deployed board follows a real no-cost simulation through human gates',asyn
  const title=`Delivery Board demo ${Date.now()}`;
  await page.goto('/');
  await page.getByRole('button',{name:'Delivery Board',exact:true}).click();
- await page.getByRole('button',{name:'Create simulation for demo'}).click();
+ await page.getByRole('button',{name:'+ Free simulation',exact:true}).click();
  await page.getByLabel('Title',{exact:true}).fill(title);
+ await page.getByLabel('Scenario').selectOption('repair');
  await page.getByRole('button',{name:'Create simulation',exact:true}).click();
  await page.getByRole('button',{name:'Delivery Board',exact:true}).click();
  await page.getByLabel('Board mode').selectOption('simulation');

@@ -88,7 +88,12 @@ def scoped_operation(request):
         if request["action"] == "repository_doctor":
             from ..repositories.doctor import run
 
-            return run(request["slug"], request["revision"], request.get("baseline", True))
+            return run(
+                request["slug"],
+                request["revision"],
+                request.get("baseline", True),
+                **({"use_configured_runtime": True} if request.get("use_configured_runtime") else {}),
+            )
         if request["action"] in ("pr_refresh", "pr_recover", "run_retry"):
             from ..prs.service import refresh, request_recovery, request_retry
 

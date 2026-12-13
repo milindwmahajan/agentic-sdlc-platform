@@ -227,6 +227,50 @@ def test_api_create_live_forwards_plan_approval_mode(
 
     assert post_run({"plan_approval_mode": "always"}).status_code == 422
 
+    monkeypatch.setattr("sdlc_platform.repositories.context.plan_approval_mode", lambda: "auto_when_clear")
+    before = len(dispatched)
+    mismatch = post_run({"expected_plan_approval_mode": "manual"})
+    assert mismatch.status_code == 409 and "Repository plan approval changed" in mismatch.text
+    assert post_run({"issue_number": 12, "expected_plan_approval_mode": "manual"}).status_code == 409
+    assert len(dispatched) == before
+    assert post_run({"expected_plan_approval_mode": "auto_when_clear"}).status_code == 202
+    assert "_plan_approval_mode" not in dispatched[-1]
+
+    imported = []
+
+    async def broker(request, args):
+        imported.append(args)
+        return {"id": "fixture-issue", "outcome": "queued"}
+
+    monkeypatch.setattr("sdlc_platform.tickets.routes.broker", broker)
+    headers = {
+        "Origin": "http://127.0.0.1:4180",
+        "X-SDLC-Client": "local-demo",
+        "Idempotency-Key": str(uuid4()),
+    }
+    assert client.post("/v1/live/runs", json={}, headers=headers).status_code == 422
+    response = client.post(
+        "/v1/live/runs",
+        json={"issue_number": 12, "expected_plan_approval_mode": "auto_when_clear"},
+        headers=headers,
+    )
+    assert response.status_code == 202
+    assert imported == [{"action": "import_start", "number": 12}]
+
+    from sdlc_platform import dispatch
+
+    async def retry_dispatch(_client, _run_id):
+        pass
+
+    monkeypatch.setattr(dispatch, "dispatch_one", retry_dispatch)
+    original_submission = {**base_body, "issue_number": None, "expected_plan_approval_mode": "manual"}
+    monkeypatch.setattr(api, "get_snapshot", lambda _: {"request_digest": api.digest(original_submission)})
+    monkeypatch.setattr(
+        dispatch, "get", lambda _: {"status": "conflict", "reason": "Stored dispatch conflict"}
+    )
+    replay = post_run({"expected_plan_approval_mode": "manual"})
+    assert replay.status_code == 409 and replay.json()["detail"] == "Stored dispatch conflict"
+
 
 def _setup_live_workflow_monkeypatches(
     monkeypatch: pytest.MonkeyPatch,
