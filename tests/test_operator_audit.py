@@ -116,6 +116,7 @@ def test_audit_export_integrity_and_snapshot_attribution(client):
     value = r.json()
     assert digest(value["bundle"]) == value["integrity"]["digest"]
     events = value["bundle"]["governance_events"]
+    assert "Not recorded." in client.get("/v1/runs/audit-fixture/audit-bundle.md").text
     assert len(events) == 1 and events[0]["payload"]["actor"]["label"] == "Test Operator"
     assert (
         digest({"previous_digest": events[0]["previous_digest"], "payload": events[0]["payload"]})
@@ -123,6 +124,14 @@ def test_audit_export_integrity_and_snapshot_attribution(client):
     )
     state.update(
         revision=state["revision"] + 1,
+        operations=[{"id": "run/1", "activity": "implement", "outcome": "unconfirmed"}],
+        evidence=[
+            {
+                "kind": "unit_tests",
+                "status": "passed",
+                "criteria_results": [{"id": "AC-1", "status": "missing"}],
+            }
+        ],
         retry_authorization={
             "actor": {"label": "Reviewer"},
             "candidate": "abc",
@@ -138,7 +147,12 @@ def test_audit_export_integrity_and_snapshot_attribution(client):
     changed = deepcopy(value)
     changed["bundle"]["run"]["state"] = "merged"
     assert digest(changed["bundle"]) != changed["integrity"]["digest"]
-    assert client.get("/v1/runs/audit-fixture/audit-bundle.md").status_code == 200
+    report = client.get("/v1/runs/audit-fixture/audit-bundle.md")
+    assert (
+        report.status_code == 200
+        and "AC-1 · missing" in report.text
+        and "run/1 implement · unconfirmed" in report.text
+    )
     assert client.get("/v1/runs/missing-audit-run/audit-bundle").status_code == 404
     with connection() as c:
         assert os.environ["SDLC_OPERATOR_TOKEN"] not in str(

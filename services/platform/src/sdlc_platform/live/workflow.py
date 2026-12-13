@@ -210,7 +210,7 @@ class LiveWorkflow:
         if self.s["spent"] + self.s["reserved"] + model_calls > self.s["budget"]:
             raise ValueError("Model call limit exhausted")
         record = None
-        if "operations" in self.s and (model_calls or name == "live_publish"):
+        if "operations" in self.s and (model_calls or name in {"live_publish", "live_discuss_plan"}):
             operations = self.s["operations"]
             record = {
                 "id": f"{self.s['id']}/{len(operations) + 1}",
@@ -219,7 +219,8 @@ class LiveWorkflow:
                 "approval": self.s.get("approved_plan"),
                 "request_digest": self.s.get("request_digest"),
                 "candidate": self.s.get("candidate"),
-                "calls": model_calls,
+                "calls": model_calls or int(name == "live_discuss_plan"),
+                "budget": "discussion" if name == "live_discuss_plan" else "execution",
                 "max_attempts": attempts,
                 "outcome": "unconfirmed",
             }

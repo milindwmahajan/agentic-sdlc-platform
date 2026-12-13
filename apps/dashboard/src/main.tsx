@@ -379,7 +379,7 @@ function App() {
         if(selected)sessionStorage.setItem('sdlc.lastRun.'+selectedRepository(),selected);
         if (selected) {
           try {
-            const current = await api("/runs/" + selected);
+            const current = await api("/runs/" + encodeURIComponent(selected));
             if (!stopped) setRun(current);
           } catch {
             const fallback = list.find((item: Run) => item.id === selected) ?? null;
@@ -672,7 +672,7 @@ function App() {
           </div>
         )}
         {workspace === "product-owner" && <ProductOwner onOpen={openOwnerTarget}/>}
-        {workspace === "analytics" && <Analytics onOpenRun={openRun}/>}
+        {workspace === "analytics" && <Analytics onOpenRun={(id,repository)=>repository && repository!==selectedRepository()?openOwnerTarget({target:"run",repository,id}):openRun(id)}/>}
         {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={openRun} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
         {workspace === "repositories" && <div className="repo-governance-layout"><Repositories mode="workspace" initialSlug={manageRepoSlug} /><MergeSettings request={api}/></div>}
         {showModels && <section className="panel model-profile" aria-label="Model configuration">
