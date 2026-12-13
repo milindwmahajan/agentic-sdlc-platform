@@ -101,7 +101,7 @@ function csvEscape(v: unknown): string {
   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
-export function Analytics({ onOpenRun }: { onOpenRun?: (id: string) => void }) {
+export function Analytics({ onOpenRun }: { onOpenRun?: (id: string, repository?:string) => void }) {
   const [limits, setLimits] = useState(savedLimits);
   const [mode, setMode] = useState('live');
   const [scope, setScope] = useState('active');
@@ -725,7 +725,7 @@ type DeliveryReport = {
   rows: {repository:string; ticket:string; revision:number; origin:string;
     attempts:{id:string; state:string; origin:string|null; pr:string|null}[]}[];
 };
-function RevisionDelivery({report,partial,onOpen}:{report:DeliveryReport;partial:boolean;onOpen?:(id:string)=>void}) {
+function RevisionDelivery({report,partial,onOpen}:{report:DeliveryReport;partial:boolean;onOpen?:(id:string,repository:string)=>void}) {
   const [limit,setLimit]=useState(20);
   return <section className="panel" aria-label="Delivery by approved revision">
     <h2>Delivery by approved revision</h2>
@@ -738,7 +738,7 @@ function RevisionDelivery({report,partial,onOpen}:{report:DeliveryReport;partial
         <tbody>{report.rows.slice(0,limit).map(r=><tr key={[r.repository,r.ticket,r.revision].join(':')}>
           <th>{r.repository} · BL-{r.ticket.slice(0,8)} v{r.revision}</th><td>{r.origin}</td>
           <td>{r.attempts.map(a=><div key={a.id}>
-            <button type="button" onClick={()=>onOpen?.(a.id)}>{a.state} · {a.id.slice(-8)}</button>
+            <button type="button" onClick={()=>onOpen?.(a.id,r.repository)}>{a.state} · {a.id.slice(-8)}</button>
             {a.pr?.startsWith('https://github.com/') && <a href={a.pr} rel="noreferrer" target="_blank"> {a.origin} PR #{a.pr.split('/').pop()}</a>}
           </div>)}</td>
         </tr>)}</tbody>

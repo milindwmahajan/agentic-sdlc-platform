@@ -78,6 +78,7 @@ type Run = {
   budget: number;
   spent: number;
   reserved: number;
+  operations?: {outcome:string;activity:string}[];
   cycle: number;
   discussion_enabled?: boolean;
   discussion_budget?: number;
@@ -99,6 +100,7 @@ type Run = {
   workflow_status?: string;
 };
 const recoveryAdvice:Record<string,string> = {
+  other_failure: "Keep this run stopped. Inspect its timeline and diagnostic reference before deciding how to proceed.",
   verification_budget: "Narrow the ticket scope or check the repository call limit before starting a new run. Both reviews are mandatory.",
   base_changed: "Start a new run from the latest base and review the updated plan before approving it.",
   test_author_schema: "Check the test agent’s output format and model configuration before retrying.",
@@ -377,7 +379,7 @@ function App() {
         if(selected)sessionStorage.setItem('sdlc.lastRun.'+selectedRepository(),selected);
         if (selected) {
           try {
-            const current = await api("/runs/" + selected);
+            const current = await api("/runs/" + encodeURIComponent(selected));
             if (!stopped) setRun(current);
           } catch {
             const fallback = list.find((item: Run) => item.id === selected) ?? null;
@@ -670,7 +672,7 @@ function App() {
           </div>
         )}
         {workspace === "product-owner" && <ProductOwner onOpen={openOwnerTarget}/>}
-        {workspace === "analytics" && <Analytics onOpenRun={openRun}/>}
+        {workspace === "analytics" && <Analytics onOpenRun={(id,repository)=>repository && repository!==selectedRepository()?openOwnerTarget({target:"run",repository,id}):openRun(id)}/>}
         {workspace === "board" && <DeliveryBoard runs={runs} online={online} connecting={connection === "checking"} onOpenRun={openRun} onBacklog={id=>{setBoardTicket(id);navigate("backlog");}} onEpics={openEpic} onSimulation={()=>{setWorkspace("runs");setCreateMode("simulation");setShowForm(true);}}/>}
         {workspace === "repositories" && <div className="repo-governance-layout"><Repositories mode="workspace" initialSlug={manageRepoSlug} /><MergeSettings request={api}/></div>}
         {showModels && <section className="panel model-profile" aria-label="Model configuration">
@@ -898,6 +900,10 @@ function App() {
                     <button type="button" onClick={()=>{setBoardTicket(run.backlog_item_id!);navigate("backlog");}}>View source ticket</button>
                   </>}
                 </div>}
+                {isLive && run.state==="needs_attention" && <p className="helper">
+                  {run.pr ? "PR recorded." : run.operations?.some(op=>op.activity==="live_publish") ? "Publication attempted. Confirm the result on GitHub." : "No PR recorded in Studio."}
+                  {" "}{run.spent} execution calls recorded · {run.reserved} unconfirmed. A new run requires separate authorization.
+                </p>}
                 {run.state==="needs_attention" && run.stop_reason && recoveryAdvice[run.stop_reason.code] &&
                   <div className="notice next-action">
                     <strong>{run.stop_reason.label}</strong>

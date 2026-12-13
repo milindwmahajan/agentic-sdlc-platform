@@ -6,6 +6,10 @@
 - ST-02 shows the limiting free space, status time and paid-work floor. The worker checks space again before model calls.
 - ST-03 adds a read-only release check. ST-04 adds a repeatable offline pilot suite. ST-05 records dated test counts in Actions run summaries.
 
+- ST-06–08 recover ambiguous epic saves in the same tab and link an approved ticket to its run. Python sandbox reports can expose independent test results by criterion. ST-10 is a read-only comparison. A test name alone cannot establish correctness.
+- ST-11–13 preserve paid operation history, block retry with an unresolved provider call or publication and retain the existing one-correction limit. Older runs have no retroactive operation ledger.
+- ST-14 keeps scoped hints in evaluation only. ST-15 records the [pilot decision](docs/pilot-decision.md).
+
 ### Verify a local release
 
 Use a clean checkout with dashboard dependencies installed. Save a successful report before deployment and repeat afterward. Run from the repository root.

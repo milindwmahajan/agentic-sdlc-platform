@@ -39,7 +39,7 @@ def annotate(request, evidence):
 
 
 def pilot_eligible(evidence, candidate, count):
-    """Shadow comparison only until owner research and negative controls are complete."""
+    """Compare actual candidate results. Strict enforcement is disabled by default."""
     units = [e for e in evidence if e["kind"] == "unit_tests" and e.get("candidate") == candidate]
     if not candidate or len(units) != 1 or units[0]["status"] != "passed" or not count:
         return False

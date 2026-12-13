@@ -280,3 +280,47 @@ patch.object(app.state, "task_store", store)"""
         app.state.task_store = original"""
     assert [i["line"] for i in state_fixture_issues({path: before}, baseline)] == [1, 2, 3]
     assert not state_fixture_issues({path: after}, baseline)
+
+
+def test_unconfirmed_operation_blocks_retry_and_keeps_authorization(monkeypatch):
+    from sdlc_platform.prs import service
+
+    wf = flow.LiveWorkflow()
+    wf.s = {
+        "operations": [],
+        "id": "run",
+        "spent": 0,
+        "budget": 7,
+        "reserved": 0,
+        "approved_plan": "digest",
+        "mode": "live",
+        "state": "needs_attention",
+        "revision": 1,
+        "model_usage": [],
+    }
+    wf.persist = AsyncMock()
+    execute = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(flow.workflow, "execute_activity", execute)
+    with pytest.raises(TimeoutError):
+        asyncio.run(wf.operation("live_implement", {}, model_calls=1))
+    op = wf.s["operations"][0]
+    assert op["id"] == "run/1" and op["approval"] == "digest" and op["outcome"] == "unconfirmed"
+    assert wf.s["reserved"] == 1 and execute.call_count == 1
+    monkeypatch.setattr(service, "get_snapshot", lambda _: wf.s)
+    with pytest.raises(GateError, match="Unconfirmed"):
+        service.request_retry("run", 1)
+    wf.s["reserved"] = 0
+    with pytest.raises(GateError, match="Unconfirmed"):
+        service.request_retry("run", 1)
+    execute.side_effect = None
+    execute.return_value = {"number": 11}
+    asyncio.run(wf.operation("live_publish", {}, attempts=2))
+    assert wf.s["pr"] == {"number": 11} and wf.s["operations"][-1]["pr_number"] == 11
+
+    async def cancel():
+        wf.cancel_requested = True
+
+    wf.persist = cancel
+    with pytest.raises(InterruptedError):
+        asyncio.run(wf.operation("live_implement", {}, model_calls=1))
+    assert wf.s["operations"][-1]["outcome"] == "not_started" and not wf.s["reserved"]

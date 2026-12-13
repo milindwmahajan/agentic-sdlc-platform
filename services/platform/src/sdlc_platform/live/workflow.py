@@ -209,10 +209,28 @@ class LiveWorkflow:
             raise InterruptedError
         if self.s["spent"] + self.s["reserved"] + model_calls > self.s["budget"]:
             raise ValueError("Model call limit exhausted")
+        record = None
+        if "operations" in self.s and (model_calls or name in {"live_publish", "live_discuss_plan"}):
+            operations = self.s["operations"]
+            record = {
+                "id": f"{self.s['id']}/{len(operations) + 1}",
+                "activity": name,
+                "role": value.get("kind"),
+                "approval": self.s.get("approved_plan"),
+                "request_digest": self.s.get("request_digest"),
+                "candidate": self.s.get("candidate"),
+                "calls": model_calls or int(name == "live_discuss_plan"),
+                "budget": "discussion" if name == "live_discuss_plan" else "execution",
+                "max_attempts": attempts,
+                "outcome": "unconfirmed",
+            }
+            operations.append(record)
         self.s["reserved"] += model_calls
         await self.persist()
         if self.cancel_requested:
             self.s["reserved"] -= model_calls
+            if record:
+                record["outcome"] = "not_started"
             raise InterruptedError
         if self.compact_inputs:
             value = compact_candidate(value)
@@ -225,6 +243,13 @@ class LiveWorkflow:
         )
         self.s["reserved"] -= model_calls
         self.s["spent"] += model_calls
+        if record:
+            record["outcome"] = "rejected" if result.get("error") else "returned"
+            record["usage_index"] = len(self.s["model_usage"]) if result.get("usage") else None
+            if name == "live_publish":
+                record["pr_number"] = result.get("number")
+                # Preserve a successful external write even when cancellation races the response.
+                self.s["pr"] = result
         if self.reserve_verification and result.get("error") and result.get("stop_code"):
             self.s["stop_code"] = result["stop_code"]
         if result.get("usage"):
@@ -237,6 +262,13 @@ class LiveWorkflow:
         plan = context["plan"]
         self.s["plan"] = [
             *plan["steps"],
+            *(
+                [
+                    "Each criterion requires a passing independent test. Manual-only criteria block publication."
+                ]
+                if context.get("criterion_policy")
+                else []
+            ),
             *["Decision: " + x for x in plan.get("decisions", [])],
             *["Risk: " + x for x in plan["risks"]],
             *[f"AC-{i + 1}: {x}" for i, x in enumerate(plan["acceptance_tests"])],
@@ -502,6 +534,8 @@ class LiveWorkflow:
             base=None,
             branch="codex/" + workflow.info().workflow_id,
         )
+        if workflow.patched("operation-audit-v1"):
+            self.s["operations"] = []
         if ext_ticket:
             self.s["ticket"] = ext_ticket
         if ext_ticket.get("backlog_item_id"):
@@ -601,6 +635,7 @@ class LiveWorkflow:
             if (
                 implemented.get("schema_feedback")
                 and correction_enabled
+                and ("operations" not in self.s or not self.s["reserved"])
                 and self.s["spent"] + self.s["reserved"] + 4 <= self.s["budget"]
             ):
                 self.s.pop("stop_code", None)

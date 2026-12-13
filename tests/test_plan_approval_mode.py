@@ -151,9 +151,19 @@ def test_live_prepare_plan_approval_mode_precedence(monkeypatch: pytest.MonkeyPa
     res_default = activities.live_prepare(dict(base_req))
     assert "plan_approval_mode" not in res_default["context"]
 
+    from sdlc_platform.live.task_contracts import approval_digest
+
+    monkeypatch.setenv("SDLC_CRITERION_PILOT_REPOSITORY", "org/app")
+    strict = activities.live_prepare(dict(base_req))["context"]
+    assert strict["criterion_policy"] == "require_independent_cases_v1"
+    assert approval_digest(strict) != approval_digest(res_default["context"])
+    with pytest.raises(activities.GateError, match="criterion evidence missing"):
+        activities.live_publish.__wrapped__({"context": strict, "evidence": [], "candidate": "sha"})
+
     # 2. Per-run auto overrides manual repo
     res_run_auto = activities.live_prepare({**base_req, "_plan_approval_mode": "auto_when_clear"})
     assert res_run_auto["context"]["plan_approval_mode"] == "auto_when_clear"
+    assert "criterion_policy" not in res_run_auto["context"]
 
     # 3. Repo auto_when_clear inherited when run does not specify
     repo_mode["value"] = "auto_when_clear"

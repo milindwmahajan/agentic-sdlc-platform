@@ -94,6 +94,7 @@ test("stopped live run shows the failing test and repair count", async ({ page }
   });
   await page.goto("/");
   await expect(page.getByText("Stopped: test_concurrent_capacity_limit failed after 2 repair attempts.", {exact:true})).toBeVisible();
+  await expect(page.getByText(/No PR recorded in Studio/)).toBeVisible();
   await expect(page.getByText(/Review the failing tests and the last repair/)).toBeVisible();
   await expect(page.getByText("Repeated failures on unchanged inputs can stop repair early.", {exact:false})).toBeVisible();
   await expect(page.getByText("See the timeline for the last recorded step.", {exact:false})).toHaveCount(0);
@@ -109,6 +110,7 @@ test("inconclusive review and unconfirmed call are not presented as a pass or ru
     return route.fulfill({json:path.endsWith("/health")?{status:"ok"}:path.endsWith("/status")?{ready:true}:path==="/v1/runs"?[run]:run});
   });
   await page.goto('/');
+  await expect(page.getByText(/Retry paused/)).toBeVisible();
   await expect(page.locator('.result.inconclusive')).toHaveText('inconclusive');
   await expect(page.getByText('The run has stopped;', {exact:false})).toBeVisible();
   await expect(page.getByText('Completed or reserved calls: 6.', {exact:false})).toBeVisible();

@@ -52,6 +52,7 @@ def assemble(state, contexts, governance, observed_at):
             and (state.get("plan_approval") or {}).get("digest") == state.get("approved_plan")
         ),
         "context_snapshots": contexts,
+        "operations": state.get("operations", []),
         "verification": state.get("evidence", []),
         "retry_authorization": state.get("retry_authorization"),
         "prior_reviews": state.get("prior_reviews", []),
@@ -210,10 +211,15 @@ def markdown_bundle(run_id: str):
         )
         or "Not recorded."
     )
+    text += "\n\n## Operation history\n\n"
+    for op in data.get("operations", []):
+        text += f"- {display(op['id'])} {display(op['activity'])} · {display(op['outcome'])}\n"
     text += "\n\n## Verification and independent reviews\n\n"
     for evidence in data["verification"]:
         text += f"- **{display(evidence.get('kind'))}:** {display(evidence.get('status'))}; tests: {display(evidence.get('tests'))}; candidate: {display(evidence.get('candidate'))}\n"
         text += f"  {display(evidence.get('summary'))}\n"
+        for criterion in evidence.get("criteria_results", []):
+            text += f"  - {display(criterion['id'])} · {display(criterion['status'])}\n"
     if not data["verification"]:
         text += "Not recorded.\n"
     text += "\n## Context provenance\n\n"
