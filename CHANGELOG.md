@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Repositories can suggest a workspace and technology from GitHub file names. Review the suggested commands and allowed paths before saving. A passing preflight is still required.
+- Each repository can inherit global agent models or choose its own five models and a lower execution call limit. Draft edits preserve existing operator limits.
+- Added Ollama, vLLM and OpenRouter templates. Keyless endpoints no longer receive credentials. Named endpoints requiring authentication now require their own key slot. If you previously used a shared compatible key, follow the [migration steps](docs/project-settings.md) before running paid work.
+
 - Studio identifies the exact rejected edit and distinguishes missing paths, mixed formats and ambiguous anchors. Completed format errors can use the existing single correction when budget permits. Rejected text and extra field names stay out of the feedback.
 - API test prompts and code review hints address compatible error variants when an endpoint gains new filters or pagination.
 

@@ -226,3 +226,91 @@ def test_runtime_refresh_preserves_policy_and_requires_passing_baseline(doctor_f
     monkeypatch.setattr(doctor, "verify", lambda *a: [{"kind": "unit_tests", "status": "failed"}])
     assert "Offline baseline failed" in operation(request)["error"]
     assert len(seen) == 2
+
+
+def test_stack_discovery_reads_only_tree_and_preserves_draft(doctor_fixture, monkeypatch):
+    import asyncio
+
+    from sdlc_platform.repositories import routes
+    from sdlc_platform.tickets import broker
+
+    paths = [
+        "pyproject.toml",
+        "web/package.json",
+        "web/angular.json",
+        "service/pom.xml",
+        "tools/package.json",
+        "src/app.csproj",
+        "node_modules/a/package.json",
+        "../bad/pom.xml",
+        "README.md",
+        " x/pyproject.toml",
+    ]
+    tree = {
+        "tree": [{"path": path, "type": "blob"} for path in paths]
+        + [{"path": "bad/pom.xml", "type": "blob", "mode": "120000"}]
+    }
+    original = FakeGitHub.call
+
+    def call(self, method, path):
+        assert method == "GET"
+        return tree if path.startswith("git/trees/") else original(self, method, path)
+
+    monkeypatch.setattr(FakeGitHub, "call", call)
+
+    async def invoke(request, args):
+        return broker.scoped_operation(args)
+
+    monkeypatch.setattr(routes, "broker", invoke)
+    result = asyncio.run(
+        routes.discover(routes.DoctorRequest(slug=doctor_fixture["slug"], expected_revision=1), None)
+    )
+    assert result["model_calls"] == 0 and doctor_fixture["status"] == "draft"
+    assert {x["workspace_root"]: x["stack_adapter"] for x in result["candidates"]} == {
+        "": "python-pytest-ruff",
+        "web": "angular-vitest",
+        "service": "java-maven-junit",
+        "tools": "node-typescript",
+        "src": "dotnet-xunit",
+    }
+    with pytest.raises(GateError, match="changed"):
+        doctor.discover(doctor_fixture["slug"], 2)
+    with pytest.raises(GateError, match="Incomplete"):
+        doctor.detect_stacks({**tree, "truncated": True})
+
+
+def test_project_agent_preflight(doctor_fixture, monkeypatch):
+    from sdlc_platform.live import catalog
+    from sdlc_platform.repositories.models import ModelSelection
+
+    doctor_fixture["model_selection"] = dict.fromkeys(ModelSelection.model_fields, "choice")
+    options = [{"id": "choice", "provider": "openai", "model": "example", "available": True}]
+    monkeypatch.setattr(
+        catalog, "model_catalog", lambda: {"roles": list(ModelSelection.model_fields), "options": options}
+    )
+    assert doctor.run(doctor_fixture["slug"], 1)["ready"]
+    options[0]["available"] = False
+    assert not doctor.run(doctor_fixture["slug"], 1)["ready"]
+
+
+@pytest.mark.parametrize("value", [4, 11, False, "5"])
+def test_project_limit_rejects_invalid_values(value):
+    with pytest.raises(ValidationError):
+        RepositoryInput(**data(execution_call_limit=value))
+
+
+def test_no_auth_means_no_key(monkeypatch):
+    from sdlc_platform.live import models
+
+    monkeypatch.setattr(models, "_lookup_secret", lambda name: pytest.fail("credential lookup"))
+    assert models.credential("openai_compatible", slot="local", auth_required=False) == ""
+
+
+def test_named_endpoint_does_not_borrow_global_key(monkeypatch):
+    from sdlc_platform.live import models
+
+    monkeypatch.setattr(
+        models, "_lookup_secret", lambda name: "global" if name == "LIVE_OPENAI_COMPATIBLE_API_KEY" else ""
+    )
+    with pytest.raises(GateError, match="LIVE_COMPAT_NEW_API_KEY"):
+        models.credential("openai_compatible", slot="new")

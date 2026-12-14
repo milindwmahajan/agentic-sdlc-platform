@@ -127,6 +127,7 @@ export function ModelProviders({ catalog, disabled = false, onRefresh, onMessage
       setEpId('');
       setEpName('');
       setEpUrl('');
+      setEpAuth(true);
       setNewProvider('openai_compatible');
       setNewEndpointId(savedId);
       await onRefresh();
@@ -343,6 +344,13 @@ export function ModelProviders({ catalog, disabled = false, onRefresh, onMessage
         <p className="helper">
           Remote endpoints must use <code>https://</code>. Local loopback URLs such as <code>http://host.docker.internal:11434/v1</code> or <code>http://127.0.0.1:11434/v1</code> are allowed for local runtimes.
         </p>
+        <p className="helper">Choose a template, confirm the URL and save. Then discover models, add one to the catalog and test JSON compatibility before a live run.</p>
+        <div className="actions">{[
+          {name:"Ollama",id:"ollama",url:"http://host.docker.internal:11434/v1",auth:false},
+          {name:"OpenRouter",id:"openrouter",url:"https://openrouter.ai/api/v1",auth:true},
+          {name:"vLLM",id:"vllm",url:"http://host.docker.internal:8000/v1",auth:true},
+          {name:"Custom",id:"",url:"",auth:true}
+        ].map(t=><button key={t.name} disabled={disabled||busy} type="button" onClick={()=>{setEpId(t.id);setEpName(t.id?t.name:"");setEpUrl(t.url);setEpAuth(t.auth);}}>{t.name} template</button>)}</div>
         <form onSubmit={saveEndpoint}>
           <div className="form-row">
             <label>
@@ -389,6 +397,7 @@ export function ModelProviders({ catalog, disabled = false, onRefresh, onMessage
             />
             Require an API key slot (uncheck for unauthenticated local Ollama)
           </label>
+          <p className="helper">{epAuth ? <>Configure the endpoint key on the host{epId.trim()&&<> in <code>LIVE_COMPAT_{epId.trim().toUpperCase().replace(/[^A-Z0-9]+/g,"_").replace(/_+$/,"")}_API_KEY</code></>}.</> : "No API key will be sent to this endpoint."}</p>
           <button type="submit" disabled={disabled || busy || !epId.trim() || !epName.trim() || !epUrl.trim()}>
             Save endpoint
           </button>

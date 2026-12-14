@@ -586,7 +586,9 @@ class LiveWorkflow:
             correction_enabled = workflow.patched("implementation-schema-correction-v1")
             if correction_enabled:
                 self.s["budget"] = min(
-                    self.s["budget"], context["profile"].get("max_calls", self.s["budget"])
+                    self.s["budget"],
+                    context["profile"].get("max_calls", self.s["budget"]),
+                    context["profile"].get("execution_call_limit", self.s["budget"]),
                 )
             if self.reserve_verification and not self.has_capacity(4):
                 self.s["stop_code"] = "verification_budget"

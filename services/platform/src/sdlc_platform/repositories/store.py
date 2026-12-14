@@ -82,6 +82,7 @@ def execution(slug, ready=False):
         "max_repairs": 3,
         "baseline_mode": "latest_validated",
     }
+    base = {**base, **item.get("operator_limits", {})}
     stack = item.get("stack_adapter", "python-pytest-ruff")
     result = {
         **base,
@@ -97,6 +98,9 @@ def execution(slug, ready=False):
         "test_command": item["test_command"],
         "lint_command": item["lint_command"],
     }
+    for field in ("model_selection", "execution_call_limit"):
+        if item.get(field) is not None:
+            result[field] = item[field]
     if item.get("plan_approval_mode") == "auto_when_clear":
         result["plan_approval_mode"] = "auto_when_clear"
     return result
@@ -111,6 +115,13 @@ def save(data, expected=None):
         ).fetchone()
         if (row is None) != (expected is None) or (row and row[0]["revision"] != expected):
             raise GateError("Repository changed or already exists; reload before saving")
+        if row:
+            prior = row[0].get("execution") or row[0].get("operator_limits", {})
+            value["operator_limits"] = {
+                key: prior[key]
+                for key in ("max_calls", "max_completion_tokens", "max_context_bytes", "max_repairs")
+                if key in prior
+            }
         value.update(revision=(expected or 0) + 1, status="draft", doctor=None)
         c.execute(
             "INSERT INTO repositories VALUES (%s,%s,%s) ON CONFLICT(slug) DO UPDATE SET revision=excluded.revision,payload=excluded.payload",

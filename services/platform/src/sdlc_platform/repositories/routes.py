@@ -66,6 +66,19 @@ async def disable(body: DoctorRequest):
     return await safe(store.disable, body.slug, body.expected_revision)
 
 
+@router.post("/discover")
+async def discover(body: DoctorRequest, request: Request):
+    return await broker(
+        request,
+        {
+            "action": "repository_doctor",
+            "slug": body.slug,
+            "revision": body.expected_revision,
+            "discover_only": True,
+        },
+    )
+
+
 @router.post("/preflight")
 async def doctor(body: PreflightRequest, request: Request):
     return await broker(

@@ -560,21 +560,17 @@ def configuration() -> dict:
 def credential(provider: str, slot: str | None = None, auth_required: bool = True) -> str:
     # Separate credential slots prevent accidentally forwarding one vendor's key to another.
     if provider == "openai_compatible":
-        if slot:
-            safe_slot = re.sub(r"[^A-Z0-9]+", "_", slot.upper()).strip("_")
-            if safe_slot:
-                slot_key = _lookup_secret(f"LIVE_COMPAT_{safe_slot}_API_KEY")
-                if slot_key:
-                    return slot_key
-        compat_key = _lookup_secret("LIVE_OPENAI_COMPATIBLE_API_KEY")
-        if compat_key:
-            return compat_key
         if not auth_required:
             return ""
-        slot_hint = (
-            f"LIVE_COMPAT_{re.sub(r'[^A-Z0-9]+', '_', slot.upper()).strip('_')}_API_KEY or " if slot else ""
-        )
-        raise GateError(f"Configure {slot_hint}LIVE_OPENAI_COMPATIBLE_API_KEY locally")
+        if slot:
+            safe_slot = re.sub(r"[^A-Z0-9]+", "_", slot.upper()).strip("_")
+            name = f"LIVE_COMPAT_{safe_slot}_API_KEY"
+        else:
+            name = "LIVE_OPENAI_COMPATIBLE_API_KEY"
+        key = _lookup_secret(name)
+        if not key:
+            raise GateError(f"Configure {name} locally")
+        return key
     key = _lookup_secret(f"LIVE_{provider.upper()}_API_KEY")
     if provider == "openai" and not key:
         key = _lookup_secret("LIVE_MODEL_API_KEY")  # compatibility with the initial local template

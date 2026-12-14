@@ -471,7 +471,12 @@ def test_implementation_correction_is_bounded(monkeypatch, outcome, limit, attem
             "base": {"sha": "base"},
             "issue": None,
             "baseline": [],
-            "profile": {"id": "p1", "repository": "org/app", "max_calls": limit},
+            "profile": {
+                "id": "p1",
+                "repository": "org/app",
+                "max_calls": 10 if limit == 5 else limit,
+                "execution_call_limit": 5 if limit == 5 else 10,
+            },
             "image": "sha256:img",
             "model_config": {"roles": {}},
             "plan_approval_mode": "auto_when_clear",

@@ -854,3 +854,8 @@ kbd {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;padd
 
 .analytics-workspace .evaluation-input { max-width: 100%; }
 .analytics-workspace .evaluation-name { overflow-wrap: anywhere; }
+
+.project-settings {margin:16px 0;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface);overflow-wrap:anywhere;}
+.project-settings h3 {margin:0 0 10px;}
+.project-suggestion {display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--border);}
+.project-suggestion p {margin:4px 0 0;}

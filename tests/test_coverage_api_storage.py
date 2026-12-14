@@ -373,6 +373,12 @@ def test_api_validators_lifespan_middleware_and_routes(monkeypatch: pytest.Monke
             ).status_code
             == 201
         )
+        for identifier in ["ep-ok", "ep_ok"]:
+            conflict = client.post(
+                "/v1/model-catalog/endpoints",
+                json={"id": identifier, "display_name": "Other", "base_url": "https://other.example.com/v1"},
+            )
+            assert conflict.status_code == 409
         created_cm = client.post(
             "/v1/model-catalog/models",
             json={
@@ -606,3 +612,42 @@ def test_api_validators_lifespan_middleware_and_routes(monkeypatch: pytest.Monke
             "sdlc_platform.operations.health", lambda t: asyncio.sleep(0, result={"ok": True})
         )
         assert client.get("/v1/operations").json() == {"ok": True}
+
+
+def test_repository_model_overrides_do_not_change_global_selection(monkeypatch):
+    from sdlc_platform.repositories import store
+    from sdlc_platform.repositories.models import ModelSelection
+
+    _reset_db(monkeypatch)
+    defaults = dict.fromkeys(ModelSelection.model_fields, "global")
+    selection = {**defaults, "planner": "special"}
+    storage.save_model_profile(defaults, 0)
+    item = store.save(
+        {
+            "slug": "team/scoped",
+            "display_name": "Scoped",
+            "model_selection": selection,
+            "execution_call_limit": 6,
+        }
+    )
+    with scope(store.execution(item["slug"])):
+        profile = storage.get_model_profile()
+        assert profile["global_selection"] == defaults
+        assert profile["selection"] == selection
+        assert profile["project_override"] == "team/scoped"
+        assert store.execution(item["slug"])["execution_call_limit"] == 6
+    assert storage.get_model_profile() == {"revision": 1, "selection": defaults}
+    limits = {"max_calls": 7, "max_completion_tokens": 123, "max_context_bytes": 1234, "max_repairs": 2}
+    slug = item["slug"]
+    store.doctor_result(slug, 1, {"ready": True}, {**store.execution(slug), **limits})
+    for revision in [2, 3]:
+        store.save({"slug": slug, "display_name": "Updated"}, revision)
+        project = store.execution(slug)
+        assert all(project[k] == v for k, v in limits.items())
+        assert "execution_call_limit" not in project
+        assert "model_selection" not in project
+    storage.runner_health({"ready": True, "model_config": {"max_calls": 10}})
+    with scope(project):
+        config = storage.runner_health()["model_config"]
+        assert config["max_calls"] == 7 and config["max_output_tokens"] == 123
+    assert storage.runner_health()["model_config"] == {"max_calls": 10}
