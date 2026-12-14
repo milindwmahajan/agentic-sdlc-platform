@@ -24,6 +24,9 @@ _COMPATIBILITY = (
     "Implement and test only the current approved criteria. "
     "Scope contract checks to the named operations and their required behavior. "
     "For example, verify that status and pagination still work if an optional title query is added. "
+    "When testing OpenAPI errors, resolve $ref and anyOf/oneOf alternatives at the response and field levels. "
+    "Check the required error variants and real runtime payloads. Avoid asserting a single schema layout "
+    "unless required. Preserve existing error shapes when adding optional parameters. "
     "Avoid exact parameter counts, closed query-name sets and prohibitions across unrelated endpoints "
     "unless the current contract explicitly requires them. Preserve strict response schemas and "
     "negative tests where specified. Never relax protected tests to accommodate a future ticket."
@@ -88,7 +91,7 @@ PROMPTS: dict[str, PromptSpec] = {
     "planner_default": PromptSpec(
         name="planner_default",
         role="planner",
-        version="v27",
+        version="v30",
         instructions=(
             "Return JSON matching output_schema. Map every supplied acceptance_criteria ID exactly once "
             "to its test descriptions. Derive checks only from the requirement and existing behavior. "
@@ -146,7 +149,7 @@ PROMPTS: dict[str, PromptSpec] = {
     "implementer_default": PromptSpec(
         name="implementer_default",
         role="implementer",
-        version="v29",
+        version="v30",
         instructions=(
             "Implement the approved requirement and plan using the selected stack and repository conventions. Follow stack_guidance. "
             "Return JSON matching output_schema with summary, files (complete new files including tests) and optional edits. "
@@ -200,7 +203,7 @@ PROMPTS: dict[str, PromptSpec] = {
     "test_author_default": PromptSpec(
         name="test_author_default",
         role="test_author",
-        version="v28",
+        version="v30",
         instructions=(
             "Independently verify the original requirement and every acceptance criterion against the candidate. "
             "Return JSON matching output_schema with a summary and new acceptance test files following stack_guidance. "
@@ -276,7 +279,7 @@ PROMPTS: dict[str, PromptSpec] = {
     "code_review": PromptSpec(
         name="code_review",
         role="code_review",
-        version="v27",
+        version="v30",
         instructions=_REVIEW_TEMPLATE.format(focus="correctness, scope, regressions, and adequacy of tests")
         + _COMPATIBILITY
         + " Inspect contract_review_hints against the current criteria. Hints alone are never findings.",

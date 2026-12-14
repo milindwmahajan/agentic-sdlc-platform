@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Studio identifies the exact rejected edit and distinguishes missing paths, mixed formats and ambiguous anchors. Completed format errors can use the existing single correction when budget permits. Rejected text and extra field names stay out of the feedback.
+- API test prompts and code review hints address compatible error variants when an endpoint gains new filters or pagination.
+
 - Repairs can use exact edits against the supplied candidate. Reconstructed changes still require finding coverage and protect original and independent tests. Offline repair evaluations use the same format.
 - Generated acceptance filenames use concise method and route names. FastAPI guidance calls out missing explicit nulls in published examples.
 

@@ -18,6 +18,7 @@ from .catalog import validate_model_access, validate_run_configuration
 from .models import InvalidProviderOutput, Model, configuration, model_payload
 from .policy import (
     Changes,
+    EditFormatError,
     GateError,
     ImplementationChanges,
     Plan,
@@ -508,12 +509,22 @@ def live_implement(context: dict) -> dict:
         # Send only known schema locations and error codes, never rejected source or input values.
         problems = []
         for problem in exc.errors(include_input=False, include_url=False)[:5]:
-            path = ".".join(str(part) for part in problem["loc"]) or "response"
+            # Extra field names come from the model and can contain arbitrary text.
+            location = problem["loc"][:-1] if problem["type"] == "extra_forbidden" else problem["loc"]
+            path = ".".join(str(part) for part in location) or "response"
             problems.append(f"{path} ({problem['type']})")
         detail = ", ".join(problems)
         return {
             "error": f"Implementation output violates the schema: {detail}.",
             "schema_feedback": detail,
+            "stop_code": "implementation_schema",
+            "usage": usage,
+        }
+    except EditFormatError as exc:
+        diagnostics.failure(exc)
+        return {
+            "error": f"Implementation output violates the edit format: {exc}",
+            "schema_feedback": str(exc),
             "stop_code": "implementation_schema",
             "usage": usage,
         }
@@ -871,6 +882,11 @@ def contract_review_hints(context: dict, files: dict) -> list[dict]:
                 line,
             ):
                 reason = "Closed parameter list"
+            elif re.search(r"""\[["']4\d\d["']\]""", line) and "schema" in content and "detail" in content:
+                reason = (
+                    "Check that error schema tests resolve references and validate required variants "
+                    "when optional filters add anyOf or oneOf responses. Keep existing runtime assertions."
+                )
             elif "readme" in line.lower() and (
                 ("re.split(" in line and " in " in line)
                 or re.search(r"""readme\.(?:index|find|split)\(\s*['"][^#'"]*/""", line, re.IGNORECASE)

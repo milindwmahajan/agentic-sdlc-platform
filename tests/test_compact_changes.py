@@ -183,3 +183,42 @@ def test_evaluation_uses_expanded_candidate_and_counts_rejected_calls():
 )
 def test_suggested_acceptance_paths_use_complete_words(title, stem):
     assert activities._unused_acceptance_test_path({}, {}, title) == f"tests/test_acceptance_{stem}.py"
+
+
+@pytest.mark.parametrize(
+    ("text", "anchor", "reason"),
+    [
+        ("hello", "private fragment", "no match"),
+        ("aaaa", "aa", "multiple locations"),
+        ("hello", " ", "nonblank anchor"),
+    ],
+)
+def test_safe_correction_for_malformed_edits(monkeypatch, text, anchor, reason):
+    ctx = setup_activity(monkeypatch)
+    ctx["files"][PATH] = text
+    value = response({**EDIT, "find": anchor})
+    monkeypatch.setattr(models.Model, "complete", lambda *args: (value, {"role": "implementer"}))
+    run = activities.live_implement.__wrapped__
+    result = run(ctx)
+    assert reason in result["schema_feedback"] and "edits.0.find" in result["schema_feedback"]
+    assert "private fragment" not in str(result) and "files" not in result
+    assert result["usage"]["role"] == "implementer"
+    value["edits"][0]["path"] = "private fragment"
+    assert "schema_feedback" not in run(ctx)
+    value["edits"][0]["private fragment"] = True
+    assert run(ctx)["schema_feedback"] == "edits.0 (extra_forbidden)"
+
+
+def test_duplicate_edit_mode_is_distinct_from_unknown_source():
+    with pytest.raises(policy.EditFormatError, match="also appears in files"):
+        policy.ImplementationChanges.model_validate(response({**EDIT, "path": TEST["path"]})).expand(
+            {TEST["path"]: BASE}
+        )
+
+
+def test_error_schema_review_hint_covers_referenced_or_inline_errors():
+    code = """error = responses["422"]["content"]["application/json"]["schema"]
+detail = error["properties"]["detail"]
+assert detail["type"] == "array" """
+    hints = activities.contract_review_hints({"files": {}}, {"tests/test_errors.py": code})
+    assert len(hints) == 1 and hints[0]["line"] == 1 and "anyOf" in hints[0]["reason"]
