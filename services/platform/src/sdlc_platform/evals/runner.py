@@ -12,7 +12,7 @@ from typing import Any, Literal
 from ..epics.models import Proposal
 from ..live import prompts
 from ..live.models import InvalidProviderOutput, Model, configuration, eval_benchmark_context
-from ..live.policy import Changes, GateError, ImplementationChanges, Plan, RepairChanges, Review
+from ..live.policy import Changes, GateError, ImplementationChanges, Plan, RepairProposal, Review
 from ..live.url_policy import validate_endpoint_url
 from ..stacks import PYTHON, get_adapter
 from .evaluators import SUITE_EVALUATORS, eval_defect_recall
@@ -131,7 +131,7 @@ def _build_prompt_and_context(
             "stack": stack,
             "workspace_root": inputs.get("workspace_root", ""),
             "allowed_paths": inputs.get("allowed_paths", []),
-            "output_schema": RepairChanges.model_json_schema(),
+            "output_schema": RepairProposal.model_json_schema(),
         }
         return "implementer", spec.instructions, context
 

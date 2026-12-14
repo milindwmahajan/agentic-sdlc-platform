@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Repairs can use exact edits against the supplied candidate. Reconstructed changes still require finding coverage and protect original and independent tests. Offline repair evaluations use the same format.
+- Generated acceptance filenames use concise method and route names. FastAPI guidance calls out missing explicit nulls in published examples.
+
 - Large implementations can use exact edits alongside complete new test files. Studio checks the reconstructed files against the same path, size and test protections.
 - Oversized reviews can carry reversible baseline edits alongside the full candidate. Incomplete provider responses retain reported usage and cannot apply partial changes.
 

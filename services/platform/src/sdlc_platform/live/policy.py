@@ -104,33 +104,52 @@ class SourceEdit(BaseModel):
     replace: str = Field(max_length=60000)
 
 
+def _expanded_files(
+    files: list[FileChange], edits: list[SourceEdit], source: dict[str, str]
+) -> list[FileChange]:
+    full = {file.path for file in files}
+    updated = {}
+    for edit in edits:
+        path = edit.path
+        if path in full or path not in source or not edit.find.strip():
+            raise GateError(
+                "Edit requires a supplied source path and a nonblank anchor, without a full replacement"
+            )
+        text = updated.get(path, source[path])
+        start = text.find(edit.find)
+        if start < 0 or text.find(edit.find, start + 1) >= 0:
+            raise GateError("Edit anchor must match exactly once")
+        updated[path] = text[:start] + edit.replace + text[start + len(edit.find) :]
+        if len(updated[path]) > 60000:
+            raise GateError("Edited file exceeds the file size limit")
+    expanded = [FileChange(path=p, content=c) for p, c in updated.items()]
+    return files + expanded
+
+
 class ImplementationChanges(Changes):
     edits: list[SourceEdit] = Field(default_factory=list, max_length=24)
 
     def expand(self, source: dict[str, str]) -> Changes:
         """Resolve ordered exact edits before applying the standard full-file policy."""
-        full = {file.path for file in self.files}
-        updated = {}
-        for edit in self.edits:
-            path = edit.path
-            if path in full or path not in source or not edit.find.strip():
-                raise GateError(
-                    "Edit requires a supplied source path and a nonblank anchor, without a full replacement"
-                )
-            text = updated.get(path, source[path])
-            start = text.find(edit.find)
-            if start < 0 or text.find(edit.find, start + 1) >= 0:
-                raise GateError("Edit anchor must match exactly once")
-            updated[path] = text[:start] + edit.replace + text[start + len(edit.find) :]
-            if len(updated[path]) > 60000:
-                raise GateError("Edited file exceeds the file size limit")
-        expanded = [FileChange(path=p, content=c) for p, c in updated.items()]
-        return Changes(summary=self.summary, files=self.files + expanded)
+        return Changes(summary=self.summary, files=_expanded_files(self.files, self.edits, source))
 
 
 class RepairChanges(Changes):
     diagnosis: str = Field(min_length=20, max_length=4000)
     addressed_findings: list[str] = Field(min_length=1, max_length=40)
+
+
+class RepairProposal(RepairChanges):
+    files: list[FileChange] = Field(default_factory=list, max_length=12)
+    edits: list[SourceEdit] = Field(default_factory=list, max_length=24)
+
+    def expand(self, source: dict[str, str]) -> RepairChanges:
+        return RepairChanges(
+            summary=self.summary,
+            diagnosis=self.diagnosis,
+            addressed_findings=self.addressed_findings,
+            files=_expanded_files(self.files, self.edits, source),
+        )
 
 
 def validate_repair(changes: RepairChanges, failure_count: int):

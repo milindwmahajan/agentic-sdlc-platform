@@ -170,3 +170,16 @@ def test_evaluation_uses_expanded_candidate_and_counts_rejected_calls():
 
     output, usage = runner._trial_completion(SimpleNamespace(complete=rejected), "implementer", "", {})
     assert output.get("_error") and usage["usage"]["total_tokens"] == 99
+
+
+@pytest.mark.parametrize(
+    ("title", "stem"),
+    [
+        ("PUT /tasks/{task_id}/priority with a strict JSON priority", "put_tasks_priority"),
+        ("GET /productivity/overdue?as_of=2026-12-13", "get_productivity_overdue"),
+        ("Extend /productivity/overdue with optional priority", "extend_productivity_overdue_with"),
+        ("x" * 50, "x" * 32),
+    ],
+)
+def test_suggested_acceptance_paths_use_complete_words(title, stem):
+    assert activities._unused_acceptance_test_path({}, {}, title) == f"tests/test_acceptance_{stem}.py"
