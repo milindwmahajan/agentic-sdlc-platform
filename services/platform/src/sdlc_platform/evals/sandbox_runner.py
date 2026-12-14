@@ -13,7 +13,7 @@ from ..live.policy import (
     Changes,
     GateError,
     ImplementationChanges,
-    RepairChanges,
+    RepairProposal,
     content_digest,
     safe_path,
     validate_repair,
@@ -323,7 +323,8 @@ def evaluate_repair_candidate(
     inputs = case["inputs"]
     ref = case["reference_outputs"]
     try:
-        changes = RepairChanges.model_validate(outputs)
+        changes = RepairProposal.model_validate(outputs).expand(inputs.get("files", {}))
+        outputs = changes.model_dump()
         validate_repair(changes, failure_count=len(inputs.get("findings", [])))
         repair_valid = True
     except (ValidationError, GateError):

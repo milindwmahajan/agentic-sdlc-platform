@@ -23,6 +23,7 @@ from .policy import (
     Plan,
     PlanDiscussion,
     RepairChanges,
+    RepairProposal,
     Review,
     apply_changes,
     mapped_plan,
@@ -119,7 +120,16 @@ def _unused_acceptance_test_path(candidate: dict[str, str], repo_profile: dict, 
     stack_id = adapter(repo_profile)
     ws_root = repo_profile.get("workspace_root", "")
     prefix = f"{ws_root}/" if ws_root else ""
-    slug = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:32] or "feature"
+    # Endpoint requirements often include a whole paragraph after the route.
+    endpoint = re.match(r"\s*(GET|PUT|POST|PATCH|DELETE)\s+(/[^\s?#]+)", title, re.IGNORECASE)
+    if endpoint:
+        route = re.sub(r"\{[^/{}]+\}", "", endpoint[2])
+        title = f"{endpoint[1]} {route}"
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    slug = "_".join(words)
+    if len(slug) > 32:
+        slug = slug[:33].rpartition("_")[0] or slug[:32]
+    slug = slug or "feature"
     stem = (
         f"{prefix}tests/test_acceptance_{slug}" if stack_id == PYTHON else f"{prefix}tests/acceptance_{slug}"
     )
@@ -704,21 +714,25 @@ def live_repair(request: dict) -> dict:
     repair_instruction = prompts.get_prompt(stack_spec.repair_prompt_key).instructions
     if stack_spec.append_guidance_to_repair:
         repair_instruction += stack_spec.format_guidance(context["profile"])
-    value, usage = _activity_completion(
-        "implementer",
-        repair_instruction,
-        {
-            **model_context(context, request["files"]),
-            "failures": feedback,
-            "verification_reports": request["failures"],
-            "protected_tests": sorted(request["protected_tests"]),
-            "output_schema": RepairChanges.model_json_schema(),
-        },
-    )
+    payload = {
+        **model_context(context, request["files"]),
+        "failures": feedback,
+        "verification_reports": request["failures"],
+        "protected_tests": sorted(request["protected_tests"]),
+        "output_schema": RepairProposal.model_json_schema(),
+    }
+    value, usage = _activity_completion("implementer", repair_instruction, payload)
     try:
-        changes = RepairChanges.model_validate(
-            _normalize_changes(value, allowed_keys={"summary", "files", "diagnosis", "addressed_findings"})
-        )
+        if isinstance(value, dict) and "edits" in value:
+            proposal = RepairProposal.model_validate(value)
+            sent = json.loads(model_payload(payload, context["model_config"]["max_context_bytes"]))
+            changes = proposal.expand(sent["source"])
+        else:
+            changes = RepairChanges.model_validate(
+                _normalize_changes(
+                    value, allowed_keys={"summary", "files", "diagnosis", "addressed_findings"}
+                )
+            )
         validate_repair(changes, len(feedback))
         protected = set(context["files"]) | set(request["protected_tests"])
         for change in changes.files:

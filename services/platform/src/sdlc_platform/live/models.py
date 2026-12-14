@@ -553,7 +553,7 @@ def configuration() -> dict:
         "max_calls": p["max_calls"],
         "max_repairs": p["max_repairs"],
         "max_context_bytes": p["max_context_bytes"],
-        "prompt_version": "python-v28-compact-changes",
+        "prompt_version": "python-v29-compact-repairs",
     }
 
 

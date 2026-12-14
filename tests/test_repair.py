@@ -301,3 +301,40 @@ def test_checked_candidate_attaches_observed_test_results(repair_setup, monkeypa
     monkeypatch.setattr(activities, "verify", lambda *args: [unit])
     monkeypatch.setattr(activities, "new_tests_collected", lambda *args: True)
     assert activities.live_tests.__wrapped__(request)["evidence"][0]["criterion_shadow_pass"]
+
+
+@pytest.mark.parametrize(
+    "path,anchor,allowed",
+    [
+        ("src/task_tracker/main.py", "bad", True),
+        ("tests/test_health.py", "baseline", False),
+        ("tests/test_acceptance.py", "independent", False),
+        ("src/task_tracker/main.py", "absent", False),
+    ],
+)
+def test_exact_repairs_use_current_candidate_and_respect_immutable_tests(
+    repair_setup, monkeypatch, path, anchor, allowed
+):
+    request, output = repair_setup
+    request["context"]["model_config"] = {"max_context_bytes": 20000}
+    monkeypatch.setattr(activities, "model_context", lambda ctx, files: {"source": files})
+    output["files"] = []
+    output["edits"] = [{"path": path, "find": anchor, "replace": "fixed"}]
+    result = activities.live_repair.__wrapped__(request)
+    if allowed:
+        assert result["files"][path] == "fixed"
+        assert result["addressed_findings"] == ["F-1"]
+        assert request["files"][path] == "bad"
+    else:
+        assert "error" in result and "files" not in result
+
+
+def test_empty_repair_is_invalid():
+    from pydantic import ValidationError
+    from sdlc_platform.live.policy import RepairProposal
+
+    proposal = RepairProposal(
+        summary="missing", diagnosis="The candidate needs a change.", addressed_findings=["F-1"]
+    )
+    with pytest.raises(ValidationError):
+        proposal.expand({})
