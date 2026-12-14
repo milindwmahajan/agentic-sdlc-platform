@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 CASES = [
+    "test_pilot_reliability.py",
     "test_model_payload.py",
     "test_formatter_limit.py",
     "test_epic_ai_and_evals.py::test_extension_conflicts_only_flag_new_tests",
