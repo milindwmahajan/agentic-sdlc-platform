@@ -38,6 +38,11 @@ def run(slug, revision, baseline=True, *, use_configured_runtime=False):
     }
     execution = None
     try:
+        if item.get("model_selection"):
+            from ..live.catalog import model_catalog, resolve_selection
+
+            resolve_selection(item["model_selection"], model_catalog(), {})
+            report["checks"].append({"name": "Project model availability", "status": "passed"})
         approved = store.execution(slug)
         runtime_profile = (
             {k: v for k, v in approved.items() if k != "sandbox_image"}
@@ -163,3 +168,50 @@ def run(slug, revision, baseline=True, *, use_configured_runtime=False):
     if use_configured_runtime and not report["ready"]:
         raise GateError(report["message"])
     return store.doctor_result(slug, revision, report, execution if report["ready"] else None)
+
+
+def detect_stacks(tree):
+    """Suggest workspace roots from Git metadata only. No repository code is run."""
+    from ..live.staging import MAX_STAGE_FILES, is_excluded, normalize_workspace_root
+    from ..stacks import ANGULAR, DOTNET, JAVA_MAVEN, NODE, PYTHON
+
+    if tree.get("truncated") or len(tree["tree"]) > MAX_STAGE_FILES:
+        raise GateError("Incomplete or oversized repository tree. Select a workspace manually.")
+    markers = {
+        "pyproject.toml": PYTHON,
+        "package.json": NODE,
+        "angular.json": ANGULAR,
+        "pom.xml": JAVA_MAVEN,
+    }
+    found = {}
+    for entry in tree["tree"]:
+        path = entry["path"]
+        if entry["type"] != "blob" or entry.get("mode") == "120000" or is_excluded(path):
+            continue
+        root, _, name = path.rpartition("/")
+        stack = DOTNET if name.endswith((".csproj", ".sln")) else markers.get(name)
+        if not stack:
+            continue
+        try:
+            if normalize_workspace_root(root) != root:
+                continue
+        except ValueError:
+            continue
+        found.setdefault((root, stack), []).append(name)
+    return [
+        {"workspace_root": root, "stack_adapter": stack, "markers": sorted(names)[:5]}
+        for (root, stack), names in sorted(found.items())
+        if stack != NODE or (root, ANGULAR) not in found
+    ]
+
+
+def discover(slug, revision):
+    item = store.get(slug)
+    if item["revision"] != revision or item["status"] == "disabled":
+        raise GateError("Repository changed or disabled. Reload before scanning.")
+    with scope(store.execution(slug)), GitHub() as gh:
+        ref = gh.call("GET", "git/ref/heads/" + quote(item["default_branch"], safe="/"))
+        head = ref["object"]["sha"]
+        tree = gh.call("GET", "git/commits/" + head)["tree"]["sha"]
+        choices = detect_stacks(gh.call("GET", f"git/trees/{tree}?recursive=1"))
+    return {"head_sha": head, "candidates": choices, "model_calls": 0}

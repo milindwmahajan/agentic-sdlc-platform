@@ -1,4 +1,5 @@
 import os
+import re
 from contextlib import nullcontext
 
 import psycopg
@@ -187,7 +188,17 @@ def runner_health(value: dict | None = None) -> dict:
         ).fetchone()
     if not row or not row[1]:
         return {"ready": False, "reason": "Live runner is not running or its heartbeat is stale"}
-    return row[0]
+    from .repositories.context import current
+
+    state = row[0]
+    project = current.get()
+    if project and state.get("model_config"):
+        # Match the limits that the worker will validate inside the repository scope.
+        for field in ("max_calls", "max_completion_tokens", "max_context_bytes", "max_repairs"):
+            if field in project:
+                key = "max_output_tokens" if field == "max_completion_tokens" else field
+                state["model_config"][key] = project[field]
+    return state
 
 
 def list_snapshots():
@@ -237,7 +248,18 @@ def prune_diagnostics():
 def get_model_profile():
     with connection() as conn:
         row = conn.execute("SELECT revision,payload FROM model_profiles WHERE id=1").fetchone()
-    return {"revision": row[0], **row[1]} if row else {"revision": 0, "selection": None}
+    from .repositories.context import current
+
+    saved = {"revision": row[0], **row[1]} if row else {"revision": 0, "selection": None}
+    project = current.get() or {}
+    if project.get("model_selection"):
+        return {
+            **saved,
+            "global_selection": saved["selection"],
+            "selection": project["model_selection"],
+            "project_override": project["repository"],
+        }
+    return saved
 
 
 def save_model_profile(selection, expected_revision):
@@ -357,7 +379,16 @@ def list_model_endpoints() -> list[dict]:
 
 
 def save_model_endpoint(endpoint_id: str, display_name: str, base_url: str, auth_required: bool) -> dict:
+    from .live.policy import GateError
+
     with connection() as conn:
+        conn.execute("LOCK TABLE model_endpoints IN SHARE ROW EXCLUSIVE MODE")
+        slot = re.sub(r"[^A-Z0-9]+", "_", endpoint_id.upper()).strip("_")
+        for other, url in conn.execute("SELECT id, base_url FROM model_endpoints"):
+            if other == endpoint_id and url != base_url:
+                raise GateError("Choose a new endpoint ID for a different base URL")
+            if other != endpoint_id and re.sub(r"[^A-Z0-9]+", "_", other.upper()).strip("_") == slot:
+                raise GateError("Endpoint ID overlaps an existing credential slot. Choose another ID.")
         conn.execute(
             """INSERT INTO model_endpoints(id, display_name, base_url, auth_required)
             VALUES (%s, %s, %s, %s)

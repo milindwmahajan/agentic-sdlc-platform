@@ -92,7 +92,10 @@ def scoped_operation(request):
                 request["run_id"], request["number"], request["expected_head"], request["expected_revision"]
             )
         if request["action"] == "repository_doctor":
-            from ..repositories.doctor import run
+            from ..repositories.doctor import discover, run
+
+            if request.get("discover_only"):
+                return discover(request["slug"], request["revision"])
 
             return run(
                 request["slug"],

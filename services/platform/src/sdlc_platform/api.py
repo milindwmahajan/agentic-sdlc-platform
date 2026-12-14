@@ -17,6 +17,7 @@ from .live.catalog import model_catalog, resolve_selection
 from .live.models import PROVIDERS
 from .live.policy import GateError
 from .live.url_policy import validate_endpoint_url
+from .repositories.models import ModelSelection
 from .storage import (
     connection,
     delete_custom_model,
@@ -81,15 +82,6 @@ class Command(BaseModel):
             if any(not c.strip() or len(c) > 500 for c in self.criteria):
                 raise ValueError("Invalid acceptance criterion")
         return self
-
-
-class ModelSelection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    planner: str = Field(min_length=1, max_length=24)
-    implementer: str = Field(min_length=1, max_length=24)
-    test_author: str = Field(min_length=1, max_length=24)
-    code_review: str = Field(min_length=1, max_length=24)
-    security_review: str = Field(min_length=1, max_length=24)
 
 
 class ProfileUpdate(BaseModel):
@@ -339,7 +331,7 @@ async def live_status():
     value = {**await asyncio.to_thread(runner_health), "plan_approval_mode": plan_approval_mode()}
     selected = repository_current.get()
     limits = selected or value.get("model_config") or {}
-    value["execution_limit"] = min(10, limits.get("max_calls", 10))
+    value["execution_limit"] = min(10, limits.get("max_calls", 10), limits.get("execution_call_limit", 10))
     if value["ready"] and value["execution_limit"] < 5:
         value.update(
             ready=False,
@@ -445,13 +437,12 @@ async def add_model_endpoint(body: ModelEndpointInput):
         safe_url = validate_endpoint_url(body.base_url)
     except GateError as exc:
         raise HTTPException(422, str(exc)) from None
-    return await asyncio.to_thread(
-        save_model_endpoint,
-        body.id,
-        body.display_name.strip(),
-        safe_url,
-        body.auth_required,
-    )
+    try:
+        return await asyncio.to_thread(
+            save_model_endpoint, body.id, body.display_name.strip(), safe_url, body.auth_required
+        )
+    except GateError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 @app.delete("/v1/model-catalog/endpoints/{endpoint_id}")

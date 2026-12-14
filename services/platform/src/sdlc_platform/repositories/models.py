@@ -61,12 +61,23 @@ def path_pattern(value):
     return value
 
 
+class ModelSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    planner: str = Field(min_length=1, max_length=24)
+    implementer: str = Field(min_length=1, max_length=24)
+    test_author: str = Field(min_length=1, max_length=24)
+    code_review: str = Field(min_length=1, max_length=24)
+    security_review: str = Field(min_length=1, max_length=24)
+
+
 class RepositoryInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     slug: str
     display_name: str = Field(min_length=1, max_length=120)
     default_branch: str = Field(default="main", min_length=1, max_length=120)
     workspace_root: str = ""
+    model_selection: ModelSelection | None = None
+    execution_call_limit: int | None = Field(default=None, strict=True, ge=5, le=10)
     stack_adapter: str = "python-pytest-ruff"
     allowed_paths: list[str] = Field(
         default_factory=lambda: ["src/**", "tests/test_*.py", "README.md", "docs/**"],

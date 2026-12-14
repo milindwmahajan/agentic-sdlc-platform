@@ -257,6 +257,7 @@ function App() {
   const [catalog, setCatalog] = useState<ModelCatalog|null>(null);
   const [profileSelection, setProfileSelection] = useState<Record<string,string>>({});
   const [runSelection, setRunSelection] = useState<Record<string,string>>({});
+  const [projectOverride,setProjectOverride]=useState("");
   const [profileRevision, setProfileRevision] = useState(0);
   const [modelMessage, setModelMessage] = useState("");
   const [modelLoading, setModelLoading] = useState(false);
@@ -267,7 +268,8 @@ function App() {
       if(!result.catalog?.options || !result.catalog?.roles) throw new Error("Model choices unavailable. Check the live runner and refresh.");
       setCatalog(result.catalog); setProfileRevision(result.revision);
       const selection=result.selection ?? result.catalog.defaults;
-      setProfileSelection(selection);
+      setProjectOverride(result.project_override ?? "");
+      setProfileSelection(result.project_override ? (result.global_selection ?? result.catalog.defaults) : selection);
       if(forRun) setRunSelection(selection);
     } catch(e) { setCatalog(null); setModelMessage((e as Error).message); }
     finally { setModelLoading(false); }
@@ -677,6 +679,7 @@ function App() {
         {workspace === "repositories" && <div className="repo-governance-layout"><Repositories mode="workspace" initialSlug={manageRepoSlug} /><MergeSettings request={api}/></div>}
         {showModels && <section className="panel model-profile" aria-label="Model configuration">
           <div className="section-title"><h2>Default model profile</h2><button disabled={busy||modelLoading} onClick={()=>void loadModels()}>Reload profile</button></div>
+          {projectOverride && <p className="status-banner">This page edits global defaults. {projectOverride} uses its own agent models. Manage those in Repositories.</p>}
           <p>Choose the provider and model for each agent. These defaults apply to future runs; every run keeps its own approved selection.</p>
           <p>Only operator-approved choices are listed. API keys stay in local secret storage. Missing provider keys disable their choices. No automatic provider fallback.</p>
           {modelLoading ? <p role="status">Loading model choices…</p> : catalog && <>
