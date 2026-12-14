@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Implementation and repair retain existing Markdown files explicitly named in the plan when repository policy permits editing them.
+
 - Epic planning retains reported token counts and estimated cost ranges for rejected responses across clarification rounds. Validation feedback shows error categories without rejected field names or values.
 
 - Implementation and repair keep in-scope source paths named by the plan. Model usage now shows the full files included, optional files trimmed and request size.

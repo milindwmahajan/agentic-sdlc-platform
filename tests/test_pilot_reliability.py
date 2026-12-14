@@ -211,3 +211,35 @@ def test_manifest_measures_exact_wire_body_and_excludes_source(monkeypatch):
     with pytest.raises(LocalModelBlock):
         models.Model().complete("planner", "plan", ctx)
     assert len(messages) == 1
+
+
+def test_planned_markdown_survives_when_optional_context_is_trimmed(monkeypatch):
+    base = {"README.md": "original", "src/main.py": "x", "src/other.py": "x" * 5000}
+    ctx = {
+        "retrieval_enabled": True,
+        "base": {"sha": "a" * 40},
+        "requirement": "Document the new route",
+        "criteria": [],
+        "files": base,
+        "plan": {"steps": ["Edit README.md and src/main.py."]},
+    }
+    monkeypatch.setattr(retrieval, "index", lambda *args: None)
+    monkeypatch.setattr(retrieval, "search", lambda *args: [{"path": "src/other.py"}, {"path": "README.md"}])
+    source, meta = retrieval.context_source(ctx)
+    body = json.loads(model_payload({"source": source, "retrieval": meta}, 2000))
+    assert body["source"] == {"README.md": "original", "src/main.py": "x"}
+
+
+def test_planned_docs_respect_repository_and_workspace_boundaries():
+    ctx = {
+        "profile": {
+            "registry_revision": 10,
+            "workspace_root": "web",
+            "stack_adapter": "node-typescript",
+            "allowed_paths": ["web/docs/**", "README.md"],
+            "protected_paths": ["web/docs/internal.md"],
+        },
+        "files": dict.fromkeys(["web/docs/a.md", "web/docs/internal.md", "web/other.md", "README.md"], ""),
+        "plan": {"steps": ["Edit docs/a.md, docs/internal.md, other.md, README.md and docs/new.md."]},
+    }
+    assert retrieval.plan_sources(ctx) == {"web/docs/a.md"}
