@@ -77,6 +77,7 @@ class RepositoryInput(BaseModel):
     default_branch: str = Field(default="main", min_length=1, max_length=120)
     workspace_root: str = ""
     model_selection: ModelSelection | None = None
+    run_budget_cents: int | None = Field(default=None, strict=True, ge=1, le=1000000)
     execution_call_limit: int | None = Field(default=None, strict=True, ge=5, le=10)
     stack_adapter: str = "python-pytest-ruff"
     allowed_paths: list[str] = Field(

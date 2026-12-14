@@ -82,6 +82,7 @@ type Run = {
   cycle: number;
   discussion_enabled?: boolean;
   discussion_budget?: number;
+  spending?: {limit_cents:number;required_cents:number;extra_call_cents:number};
   discussion_spent?: number;
   questions?: string[];
   discussion?: {role: string; message: string; change_summary?: string; version: number; timestamp: string}[];
@@ -288,7 +289,7 @@ function App() {
     finally {setBusy(false);}
   }
   const [issueNumber, setIssueNumber] = useState("");
-  const [liveStatus, setLiveStatus] = useState<{ready:boolean;reason:string;freeGiB?:number;checkedAt?:string;diskStatus?:string;executionLimit?:number;planApprovalMode?:PlanApprovalMode}>({
+  const [liveStatus, setLiveStatus] = useState<{ready:boolean;reason:string;freeGiB?:number;checkedAt?:string;diskStatus?:string;executionLimit?:number;runBudgetCents?:number;planApprovalMode?:PlanApprovalMode}>({
     ready: false, reason: "Checking live runner configuration…",
   });
   const usesRepositoryApproval = Boolean(issueNumber) || planApprovalMode === "repository_default";
@@ -357,6 +358,7 @@ function App() {
           freeGiB: [live.host_disk?.free_bytes,live.runtime_disk?.free_bytes].filter(Number.isFinite)
             .map(n=>n/2**30).sort((a,b)=>a-b)[0],
           executionLimit: live.execution_limit,
+          runBudgetCents: live.run_budget_cents,
           reason: live.reason || (live.ready ? "Live runner configured" : "Live execution is not configured"),
           planApprovalMode: live.plan_approval_mode === "auto_when_clear" || live.plan_approval_mode === "manual"
             ? live.plan_approval_mode : undefined,
@@ -703,7 +705,7 @@ function App() {
           <form className="panel form" onSubmit={create}>
             <div className="section-title">
               <h2>{createMode === "live" ? "Start a live pilot requirement" : "Start a simulated requirement"}</h2>
-              <span>{createMode === "live" ? `${selectedRepository()} · ${liveStatus.executionLimit ? "up to " + liveStatus.executionLimit + " execution calls" : "repository execution limit"} + 3 optional discussion calls` : "No credentials needed"}</span>
+              <span>{createMode === "live" ? `${selectedRepository()} · ${liveStatus.executionLimit ? "up to " + liveStatus.executionLimit + " execution calls" : "repository execution limit"}${liveStatus.runBudgetCents ? " · $"+(liveStatus.runBudgetCents/100).toFixed(2)+" estimated limit including discussions" : " + 3 optional discussion calls"}` : "No credentials needed"}</span>
             </div>
             {createMode === "live" && <>{!liveStatus.ready && <p className="warning">{liveStatus.reason}</p>}<div className="actions"><button type="button" onClick={()=>navigate("tickets")}>Browse tickets and check readiness</button><button type="button" onClick={fillPilotExample}>Fill pilot example</button><button type="button" onClick={()=>{setTitle("");setRequirement("");setCriteria("");}}>Clear fields</button></div><p>One invalid implementation format may trigger an extra paid call within the run limit. Source and ticket content will be sent to the configured model provider(s). The plan approval policy below controls when implementation can start. GitHub checks and the approved merge policy are required before merging.</p><label>GitHub issue number (optional)<input type="number" min={1} value={issueNumber} onChange={e => setIssueNumber(e.target.value)} placeholder="Leave blank to use the requirement below" /></label><p>An issue uses its own structured requirement and acceptance criteria, saved model defaults, and manual merge. Use the ticket picker to preview readiness. Leave the issue number blank to enter a standalone requirement.</p></>}
             {createMode === "live" && !issueNumber && <label>Plan approval for this run<Select aria-label="Plan approval for this run" value={planApprovalMode} onChange={e=>setPlanApprovalMode(e.target.value)} disabled={busy}>
@@ -962,6 +964,7 @@ function App() {
                     {isLive && !!run.model_usage?.length && <span>Estimated run cost <b>{run.estimated_cost_usd==null?'Pricing incomplete':'$'+run.estimated_cost_usd.toFixed(4)}</b></span>}
                     {isLive && !!run.model_usage?.length && <span>Reported tokens <b>{run.model_usage.reduce((sum, u) => sum + (typeof u.usage?.total_tokens === "number" ? u.usage.total_tokens : 0), 0).toLocaleString()}</b></span>}
                   </div>
+                  {isLive && run.spending && <p className="helper">Estimated run limit ${(run.spending.limit_cents/100).toFixed(2)} · Five required roles ${(run.spending.required_cents/100).toFixed(2)} · Reserve per extra call ${(run.spending.extra_call_cents/100).toFixed(2)}</p>}
                   {isLive && run.discussion_enabled && <p className="helper">Discussion calls: {run.discussion_spent ?? 0}/{run.discussion_budget}. Completed or reserved calls: {run.spent + run.reserved + (run.discussion_spent ?? 0)}.</p>}
                   {isLive && terminal && run.reserved > 0 && <p className="warning">{run.reserved} call outcome(s) remain unconfirmed. The run has stopped; this does not mean a call is still running. Provider usage may have been incurred. Check diagnostic details before starting another paid run.</p>}
                   {isLive && run.estimated_cost_usd == null && run.recorded_cost_range_usd &&

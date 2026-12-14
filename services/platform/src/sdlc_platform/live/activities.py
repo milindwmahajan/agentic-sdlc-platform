@@ -330,6 +330,9 @@ def live_prepare(request: dict) -> dict:
                 raise GateError("Ticket trigger authorization changed before planning")
     selected_config = request.get("_model_config") or configuration()
     validate_run_configuration(selected_config)
+    from .spending import reservation
+
+    spending = reservation(profile(), selected_config)
     validate_model_access(selected_config)
     with GitHub() as gh:
         base = gh.base()
@@ -357,6 +360,7 @@ def live_prepare(request: dict) -> dict:
         "profile": profile(),
         "image": image_id(),
         "model_config": selected_config,
+        **({"spending": spending} if spending else {}),
     }
     if recovery:
         context["recovery"] = recovery

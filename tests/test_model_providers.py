@@ -484,3 +484,64 @@ def test_gemini_response_schema_and_provider_wiring(monkeypatch: pytest.MonkeyPa
     assert res.data["status"] == "passed"
     assert seen_bodies[0]["generationConfig"]["responseSchema"]["type"] == "object"
     assert "properties" in seen_bodies[0]["generationConfig"]["responseSchema"]
+
+
+@pytest.mark.parametrize("auth", [True, False])
+def test_compatible_only_catalog_and_key_rotation(monkeypatch, auth):
+    for name in list(models.os.environ):
+        if name.startswith("LIVE_"):
+            monkeypatch.delenv(name)
+    secrets = {"LIVE_COMPAT_LOCAL_API_KEY": "first" if auth else ""}
+    monkeypatch.setattr(models, "_lookup_secret", lambda name: secrets.get(name, ""))
+    entries = [
+        {
+            "provider": "openai_compatible",
+            "model": "example",
+            "endpoint_id": "local",
+            "base_url": "http://host.docker.internal:11434/v1",
+            "auth_required": auth,
+            "custom": True,
+            "custom_id": "example-id",
+        }
+    ]
+    monkeypatch.setattr(catalog, "raw_catalog_entries", lambda: entries)
+    cfg = models.configuration()
+    cat = catalog.model_catalog()
+    choice = cat["options"][0]
+    assert choice["custom_id"] == "example-id" and choice["available"]
+    assert all(v["endpoint_id"] == "local" and v["auth_required"] is auth for v in cfg["roles"].values())
+    selected = catalog.resolve_selection(cat["defaults"], cat, cfg)
+    catalog.validate_run_configuration(selected)
+    monkeypatch.setenv("LIVE_MODEL", "example")
+    monkeypatch.setenv("LIVE_MODEL_PROVIDER", "openai_compatible")
+    assert models.configuration() == cfg
+    entries.append({**entries[0], "endpoint_id": "second"})
+    with pytest.raises(GateError, match="ambiguous"):
+        models.configuration()
+    monkeypatch.setenv("LIVE_MODEL_ENDPOINT_ID", "local")
+    assert models.configuration() == cfg
+    secrets.clear()
+    assert catalog.model_catalog()["options"][0]["available"] is not auth
+    secrets["LIVE_COMPAT_LOCAL_API_KEY"] = "rotated"
+    assert catalog.model_catalog()["options"][0]["available"]
+    entries.clear()
+    monkeypatch.setenv("LIVE_GITHUB_TOKEN", "test")
+    monkeypatch.setenv("LIVE_SANDBOX_IMAGE", "test")
+    assert worker.readiness()["model_unavailable"]
+    with pytest.raises(GateError, match="registered"):
+        catalog.validate_run_configuration(selected)
+
+
+def test_empty_setup_catalog(monkeypatch):
+    import asyncio
+
+    from sdlc_platform import api
+
+    async def empty():
+        return {"ready": False}
+
+    monkeypatch.setattr(api, "live_status", empty)
+    monkeypatch.setattr(api, "get_model_profile", lambda: {"selection": None})
+    monkeypatch.setattr(catalog, "raw_catalog_entries", list)
+    result = asyncio.run(api.model_profile())
+    assert result["catalog"]["defaults"] == {} and not result["ready"]

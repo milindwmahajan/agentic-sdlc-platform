@@ -387,6 +387,9 @@ class LiveWorkflow:
                 )
                 raise StopRun
             max_cycles = 3 if workflow.patched("repair-budget-v2") else 2
+            max_cycles = min(
+                max_cycles + self.s.get("review_repairs", 0), self.s.get("repair_limit", max_cycles)
+            )
             if self.s["cycle"] >= max_cycles:
                 await self.step(
                     "needs_attention",
@@ -583,6 +586,8 @@ class LiveWorkflow:
             if prepared.get("error"):
                 await self.step("needs_attention", prepared["error"])
                 raise StopRun
+            if workflow.patched("project-repair-limit-v1"):
+                self.s["repair_limit"] = context["profile"].get("max_repairs", 3)
             correction_enabled = workflow.patched("implementation-schema-correction-v1")
             if correction_enabled:
                 self.s["budget"] = min(
@@ -590,6 +595,10 @@ class LiveWorkflow:
                     context["profile"].get("max_calls", self.s["budget"]),
                     context["profile"].get("execution_call_limit", self.s["budget"]),
                 )
+            if spending := context.get("spending"):
+                self.s["spending"] = spending
+                self.s["budget"] = min(self.s["budget"], spending["execution_calls"])
+                self.s["discussion_budget"] = spending["discussion_calls"]
             if self.reserve_verification and not self.has_capacity(4):
                 self.s["stop_code"] = "verification_budget"
                 await self.step(
@@ -710,6 +719,7 @@ class LiveWorkflow:
             if not verify_evidence(self.s["evidence"], self.s["candidate"]):
                 can_repair_review = (
                     review_repair_enabled
+                    and self.s["cycle"] < self.s.get("repair_limit", 4)
                     and isinstance(sec_ev, dict)
                     and sec_ev.get("status") == "passed"
                     and isinstance(code_ev, dict)
@@ -727,6 +737,9 @@ class LiveWorkflow:
                     "repairing",
                     "Code review repair 1/1: fixing non-security review findings and rerunning full verification and independent reviews.",
                 )
+                if "repair_limit" in self.s:
+                    self.s["cycle"] += 1
+                    self.s["review_repairs"] = 1
                 review_failures = [
                     {"kind": "code_review", "status": "failed", "summary": f} for f in code_ev["findings"]
                 ]

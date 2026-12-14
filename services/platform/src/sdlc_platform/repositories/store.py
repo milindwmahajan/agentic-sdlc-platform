@@ -98,7 +98,7 @@ def execution(slug, ready=False):
         "test_command": item["test_command"],
         "lint_command": item["lint_command"],
     }
-    for field in ("model_selection", "execution_call_limit"):
+    for field in ("model_selection", "execution_call_limit", "run_budget_cents"):
         if item.get(field) is not None:
             result[field] = item[field]
     if item.get("plan_approval_mode") == "auto_when_clear":

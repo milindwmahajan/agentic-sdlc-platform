@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed setup with only compatible providers, including authentication-free endpoints, named credentials and ambiguous model IDs. Provider setup remains accessible without an active default.
+- Ticket intake reports unavailable models and budget failures as blocked. Review repairs and verification repairs share the operator repair limit.
+- Added an optional estimated USD limit per live run, including plan discussions. See [setup and limitations](docs/project-settings.md).
+
 - Repositories can suggest a workspace and technology from GitHub file names. Review the suggested commands and allowed paths before saving. A passing preflight is still required.
 - Each repository can inherit global agent models or choose its own five models and a lower execution call limit. Draft edits preserve existing operator limits.
 - Added Ollama, vLLM and OpenRouter templates. Keyless endpoints no longer receive credentials. Named endpoints requiring authentication now require their own key slot. If you previously used a shared compatible key, follow the [migration steps](docs/project-settings.md) before running paid work.

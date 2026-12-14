@@ -31,10 +31,14 @@ test('review a detected workspace, save role and call settings, preserve global 
   expect(writes).toBe(0);
   await expect(page.getByLabel('Repository execution stack')).toHaveValue('node-typescript');
   await page.getByLabel('Project model profile').selectOption('project');
+  await page.getByLabel('Run budget in USD').fill('10.259');
+  await expect(page.getByRole('button',{name:'Save repository draft'})).toBeDisabled();
+  await page.getByLabel('Run budget in USD').fill('10.25');
   await page.getByLabel('Execution calls per run').selectOption('6');
   await page.getByLabel('Model for Security review',{exact:true}).selectOption('second');
   await page.getByRole('button',{name:'Save repository draft'}).click();
   await expect.poll(()=>writes).toBe(1);
+  expect(project.run_budget_cents).toBe(1025);
   expect(project.execution_call_limit).toBe(6);
   expect(project.workspace_root).toBe('services/web');
   expect(project.allowed_paths).toContain('services/web/src/**');

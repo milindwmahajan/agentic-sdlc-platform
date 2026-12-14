@@ -339,6 +339,7 @@ async def live_status():
         )
     if selected:
         value["repository"] = selected["repository"]
+        value["run_budget_cents"] = selected.get("run_budget_cents")
         if selected["registry_status"] != "ready":
             reason = "Selected repository needs a passing preflight before paid work"
             if value.get("disk_status") == "blocked":
@@ -375,7 +376,11 @@ def selected_config(state, selection):
 async def model_profile():
     state = await asyncio.to_thread(_effective_live_state, await live_status())
     saved = await asyncio.to_thread(get_model_profile)
-    return {**saved, "catalog": state.get("model_catalog"), "ready": state.get("ready", False)}
+    catalog = state.get("model_catalog")
+    if not catalog:
+        # Allow endpoint registration before the first provider is configured.
+        catalog = await asyncio.to_thread(model_catalog, provider_availability={}, base_config={"roles": {}})
+    return {**saved, "catalog": catalog, "ready": state.get("ready", False)}
 
 
 @app.post("/v1/model-profile")
@@ -586,6 +591,12 @@ async def create_live(body: LiveRequirement, request: Request, idempotency_key: 
         data.get("model_selection") or saved["selection"] or state.get("model_catalog", {}).get("defaults")
     )
     config = selected_config(state, selection)
+    from .live.spending import reservation
+
+    try:
+        reservation(selected_profile or {}, config)
+    except GateError as exc:
+        raise HTTPException(422, str(exc)) from None
     dispatch = {**data, "_model_config": config, "_request_digest": digest(data)}
     if data.get("plan_approval_mode") in {"manual", "auto_when_clear"}:
         dispatch["_plan_approval_mode"] = data["plan_approval_mode"]

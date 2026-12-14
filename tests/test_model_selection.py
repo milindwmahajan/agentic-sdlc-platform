@@ -133,6 +133,11 @@ def test_create_snapshots_selection_and_preserves_original_idempotency_digest(
         "X-SDLC-Client": "local-demo",
         "Idempotency-Key": str(uuid4()),
     }
+    with monkeypatch.context() as bounded:
+        bounded.setattr(api, "require_ready", lambda: {"repository": "test/budget", "run_budget_cents": 100})
+        rejected = client.post("/v1/live/runs", json=body, headers=headers)
+        assert rejected.status_code == 422 and "priced model" in rejected.text
+        assert not sent
     response = client.post("/v1/live/runs", json=body, headers=headers)
     assert response.status_code == 202, response.text
     assert sent[0]["_request_digest"] == digest(body)

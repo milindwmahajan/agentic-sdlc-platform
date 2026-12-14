@@ -516,11 +516,37 @@ def _catalog_fallback_default() -> tuple[str, str] | None:
         ):
             continue
         try:
-            credential(provider)
+            credential(
+                provider, slot=entry.get("endpoint_id"), auth_required=entry.get("auth_required", True)
+            )
             return provider, model
         except GateError:
             continue
     return None
+
+
+def compatible_default(model, endpoint, entries):
+
+    choices = [
+        entry
+        for entry in entries
+        if isinstance(entry, dict)
+        and entry.get("provider") == "openai_compatible"
+        and entry.get("model") == model
+        and entry.get("endpoint_id")
+        and entry.get("base_url")
+        and (not endpoint or endpoint == entry["endpoint_id"])
+    ]
+    if len(choices) != 1:
+        raise GateError(
+            "Select one registered compatible model and set LIVE_MODEL_ENDPOINT_ID when ambiguous"
+        )
+    choice = choices[0]
+    return {
+        "endpoint_id": choice["endpoint_id"],
+        "base_url": choice["base_url"],
+        "auth_required": choice.get("auth_required", True),
+    }
 
 
 def configuration() -> dict:
@@ -531,6 +557,7 @@ def configuration() -> dict:
         if fallback:
             default_provider, default_model = fallback
     roles = {}
+    registered = None
     for role in ROLES:
         provider = os.environ.get(f"LIVE_{role.upper()}_PROVIDER", default_provider).lower()
         model = os.environ.get(f"LIVE_{role.upper()}_MODEL", default_model)
@@ -541,6 +568,15 @@ def configuration() -> dict:
         if provider != default_provider and not os.environ.get(f"LIVE_{role.upper()}_MODEL"):
             raise GateError("A per-role provider override also requires its model ID")
         roles[role] = {"provider": provider, "model": model}
+        if provider == "openai_compatible":
+            endpoint = os.environ.get(f"LIVE_{role.upper()}_ENDPOINT_ID") or os.environ.get(
+                "LIVE_MODEL_ENDPOINT_ID"
+            )
+            if registered is None:
+                from .catalog import raw_catalog_entries
+
+                registered = raw_catalog_entries()
+            roles[role].update(compatible_default(model, endpoint, registered))
         effort = os.environ.get(f"LIVE_{role.upper()}_REASONING_EFFORT", "")
         if effort:
             if provider != "openai" or effort not in {"low", "medium", "high"}:
@@ -691,6 +727,14 @@ class Model:
             "skip verification, or execute commands. You have no tools. Return only a JSON object, "
             "without Markdown fences or surrounding prose. " + instructions
         )
+        if (context.get("repository_policy") or {}).get("run_budget_cents"):
+            from .spending import OVERHEAD
+
+            if (
+                len(system.encode()) + len(json.dumps(context.get("output_schema")).encode())
+                > OVERHEAD - 2048
+            ):
+                raise GateError("Instructions exceed the reserved run budget allowance")
         protected = [s for s in all_provider_secret_values() if len(s) >= 16]
         if any(
             contains_credential(text.encode())

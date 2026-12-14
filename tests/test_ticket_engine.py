@@ -95,3 +95,27 @@ def test_ambiguous_start_retains_same_intent(dispatch):
     asyncio.run(engine.dispatch_one(client))
     assert outcomes[-1][0] == "ticket-test" and outcomes[-1][1] == "queued"
     assert client.start_workflow.call_count == 1
+
+
+@pytest.mark.parametrize("no_providers", [False, True])
+def test_unavailable_project_model_blocks_intake(dispatch, monkeypatch, no_providers):
+    from sdlc_platform.live.catalog import resolve_selection
+
+    client, _, _, _, outcomes = dispatch
+    monkeypatch.setattr(engine, "resolve_selection", resolve_selection)
+    monkeypatch.setattr(engine, "get_model_profile", lambda: {"selection": {"planner": "removed"}})
+    monkeypatch.setattr(
+        engine,
+        "runner_health",
+        lambda: {
+            "ready": not no_providers,
+            "model_unavailable": no_providers,
+            "reason": "Configure a provider key",
+            "model_catalog": {"roles": ["planner"], "options": []},
+            "model_config": {},
+        },
+    )
+    asyncio.run(engine.dispatch_one(client))
+    assert outcomes[-1][1] == "blocked"
+    assert ("provider key" if no_providers else "project models") in outcomes[-1][2]
+    client.start_workflow.assert_not_called()

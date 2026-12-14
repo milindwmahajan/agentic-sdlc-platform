@@ -161,10 +161,10 @@ def model_catalog(provider_availability: dict[str, bool] | None = None, base_con
             option["custom"] = True
             if entry.get("custom_id"):
                 option["custom_id"] = entry["custom_id"]
-        options[key] = option
+        options.setdefault(key, option)
     return {
         "options": list(options.values()),
-        "defaults": {role: digest(config["roles"][role])[:24] for role in ROLES},
+        "defaults": {role: digest(config["roles"][role])[:24] for role in ROLES if role in config["roles"]},
         "roles": list(ROLES),
         "providers": _provider_summaries(availability),
         "endpoints": list_model_endpoints(),
