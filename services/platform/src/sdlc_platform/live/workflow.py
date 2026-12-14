@@ -279,6 +279,7 @@ class LiveWorkflow:
     def set_plan(self, context):
         plan = context["plan"]
         self.s["plan"] = [
+            *([f"Change type: {plan['change_kind']}"] if plan.get("change_kind") else []),
             *plan["steps"],
             *(
                 [
@@ -630,6 +631,7 @@ class LiveWorkflow:
                 plan = context["plan"]
                 self.s["plan"] = [
                     "Budget: five standard model calls plus at most two repair calls; seven total. Original and independent tests remain protected.",
+                    *([f"Change type: {plan['change_kind']}"] if plan.get("change_kind") else []),
                     *plan["steps"],
                     *["Decision: " + x for x in plan.get("decisions", [])],
                     *["Risk: " + x for x in plan["risks"]],

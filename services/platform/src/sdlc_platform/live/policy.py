@@ -7,7 +7,7 @@ import os
 import re
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -53,6 +53,7 @@ class BlockingQuestion(BaseModel):
 
 class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    change_kind: Literal["runtime", "tests", "documentation", "verification", "unspecified"] = "unspecified"
     steps: list[str] = Field(min_length=1, max_length=12)
     risks: list[str] = Field(max_length=12)
     questions: list[BlockingQuestion] = Field(max_length=12)
@@ -78,7 +79,7 @@ def mapped_plan(value: dict, criteria: list[str]) -> dict:
     by_id = {item.criterion_id: item for item in plan.acceptance_tests}
     ordered = [by_id[key] for key in expected]
     return {
-        **plan.model_dump(),
+        **plan.model_dump(exclude={"change_kind"} if plan.change_kind == "unspecified" else set()),
         "questions": [
             f"{q.question} Impact: {q.impact} No safe default: {q.why_no_safe_default}"
             for q in plan.questions

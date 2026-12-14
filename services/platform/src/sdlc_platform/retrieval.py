@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 
 from .domain import digest
 from .live.policy import GateError, safe_path
-from .stacks import SOURCE_SUFFIXES, adapter, is_test, all_indexable_suffixes, extract_lexical_symbols
+from .stacks import SOURCE_SUFFIXES, adapter, all_indexable_suffixes, extract_lexical_symbols, is_test
 from .storage import connection
 
 DIMENSIONS = 128
@@ -189,7 +189,7 @@ def plan_sources(context):
 def preferred_dependencies(files, targets):
     """Advisory sibling imports only. Resolve in the checked tree without filesystem access."""
     for path in sorted(targets):
-        for name in re.findall(r"""(?:^\s*from\s+\.|\bfrom\s*["']\./)(\w+)""", files[path], re.M):
+        for name in re.findall(r"""(?:^\s*from\s+\.|\bfrom\s*["']\./)(\w+)""", files[path], re.MULTILINE):
             for ext in (".py", ".ts", ".js"):
                 dependency = str(PurePosixPath(path).with_name(name + ext))
                 if dependency in files:

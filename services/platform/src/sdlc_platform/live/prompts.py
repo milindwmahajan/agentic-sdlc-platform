@@ -91,8 +91,9 @@ PROMPTS: dict[str, PromptSpec] = {
     "planner_default": PromptSpec(
         name="planner_default",
         role="planner",
-        version="v30",
+        version="v31",
         instructions=(
+            "Set change_kind to runtime when application behavior must change, including mixed work. Use tests, documentation or verification only for tasks without a runtime change. In steps, cite exact repository-relative application paths from the catalog for edits and required reads. Distinguish new files. "
             "Return JSON matching output_schema. Map every supplied acceptance_criteria ID exactly once "
             "to its test descriptions. Derive checks only from the requirement and existing behavior. "
             "Include unit, negative, regression and documentation tests where relevant. "
@@ -107,8 +108,9 @@ PROMPTS: dict[str, PromptSpec] = {
     "discuss_plan": PromptSpec(
         name="discuss_plan",
         role="planner",
-        version="v24",
+        version="v31",
         instructions=(
+            "Preserve change_kind and exact repository paths unless the approved requirement warrants revision. "
             "Discuss the proposed plan with its owner. Return JSON matching output_schema, with a direct "
             "answer, a concise change_summary (say explicitly if the plan is unchanged), and a complete plan. "
             "Use the original requirement and acceptance criteria as binding constraints. Discussion can "
@@ -149,8 +151,9 @@ PROMPTS: dict[str, PromptSpec] = {
     "implementer_default": PromptSpec(
         name="implementer_default",
         role="implementer",
-        version="v30",
+        version="v31",
         instructions=(
+            "For runtime work, include application source and connect new helpers to the relevant existing behavior. Tests alone cannot implement a feature. Keep each edited file within 60000 characters. "
             "Implement the approved requirement and plan using the selected stack and repository conventions. Follow stack_guidance. "
             "Return JSON matching output_schema with summary, files (complete new files including tests) and optional edits. "
             "For large existing files prefer ordered edits {path, find, replace} using a short exact unique nonblank anchor "

@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from ..stacks import PYTHON, adapter, get_adapter, is_test
+from ..stacks import PYTHON, SOURCE_SUFFIXES, adapter, get_adapter, is_test
 from . import diagnostics, prompts, tracing
 from .acceptance_contract import validate_title_examples
 from .baseline import enforce_baseline_evidence
@@ -70,7 +70,7 @@ def _normalize_plan(value):
     cleaned = {
         k: v
         for k, v in value.items()
-        if k in {"steps", "risks", "questions", "decisions", "acceptance_tests"}
+        if k in {"steps", "risks", "questions", "decisions", "acceptance_tests", "change_kind"}
     }
     for field in ("steps", "risks", "decisions"):
         if isinstance(cleaned.get(field), list):
@@ -513,6 +513,19 @@ def live_implement(context: dict) -> dict:
         files = apply_changes(context["files"], changes, "implementer")
         if not any(is_test(p, stack_id, ws_root) and p not in context["files"] for p in files):
             raise GateError("Implementation must include new unit tests")
+        if (context.get("plan") or {}).get("change_kind") == "runtime" and not any(
+            files[p] != context["files"].get(p)
+            and Path(p).suffix in SOURCE_SUFFIXES[stack_id]
+            and not is_test(p, stack_id, ws_root)
+            for p in files
+        ):
+            reason = "Approved runtime change has no changed application source. Include the implementation and its integration with new tests."
+            return {
+                "error": reason,
+                "usage": usage,
+                "schema_feedback": reason,
+                "stop_code": "missing_runtime_change",
+            }
     except ValidationError as exc:
         diagnostics.failure(exc)
         # Send only known schema locations and error codes, never rejected source or input values.
@@ -773,6 +786,8 @@ def live_repair(request: dict) -> dict:
         # then overlay only validated replacements on the complete current candidate.
         apply_changes(context["files"], changes, "implementer")
         files = {**request["files"], **{f.path: f.content for f in changes.files}}
+        if files == request["files"]:
+            raise GateError("Repair made no change. Inspect the failed checks before retrying.")
         validate_candidate_size(files, context["files"])
         return {
             "files": files,

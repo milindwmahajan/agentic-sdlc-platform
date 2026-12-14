@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from sdlc_platform import retrieval
 from sdlc_platform.live.activities import repair_feedback
 from sdlc_platform.live.models import model_payload
@@ -24,15 +23,15 @@ def test_planned_source_survives_final_serialization(monkeypatch, ticket, count,
     base = {f"src/{name}.py": "# " + name * 900 for name in ("main", "activity", "store")}
     base["src/optional.py"] = "z" * 28000
     names = [f"src/{name}.py" for name in targets]
-    ctx = dict(
-        files=base,
-        profile={"repository": "demo/sample"},
-        base={"sha": "a" * 40},
-        requirement=ticket,
-        criteria=["keep ordering"],
-        retrieval_enabled=True,
-        plan={"steps": ["Update " + ", ".join(names)]},
-    )
+    ctx = {
+        "files": base,
+        "profile": {"repository": "demo/sample"},
+        "base": {"sha": "a" * 40},
+        "requirement": ticket,
+        "criteria": ["keep ordering"],
+        "retrieval_enabled": True,
+        "plan": {"steps": ["Update " + ", ".join(names)]},
+    }
     monkeypatch.setattr(retrieval, "index", lambda *args: None)
     monkeypatch.setattr(
         retrieval, "search", lambda *args: [{"path": "src/main.py"}, {"path": "src/optional.py"}]
@@ -53,7 +52,7 @@ def test_planned_source_survives_final_serialization(monkeypatch, ticket, count,
     assert all(
         f["report_index"] == 0 and "criterion_cases" not in f and "test_modules" not in f for f in findings
     )
-    request = dict(source=source, retrieval=meta, verification_reports=[report], failures=findings)
+    request = {"source": source, "retrieval": meta, "verification_reports": [report], "failures": findings}
     body = json.loads(model_payload(request, 40000))
     assert body["verification_reports"] == [report]
     assert set(names + ["tests/test_change.py"]) <= body["source"].keys()
@@ -72,7 +71,7 @@ def test_edited_file_limit_is_preserved():
 
 def test_more_than_thirty_nodes_do_not_disappear():
     reports = [
-        dict(kind="unit_tests", summary="\n".join(f"FAILED tests/test_file.py::test_{i}" for i in range(n)))
+        {"kind": "unit_tests", "summary": "\n".join(f"FAILED tests/test_file.py::test_{i}" for i in range(n))}
         for n in (31, 9)
     ]
     result = repair_feedback(reports, {})
@@ -96,11 +95,19 @@ def test_only_confirmed_local_blocks_release_own_hold(
 ):
     import asyncio
     from unittest.mock import AsyncMock
+
     from sdlc_platform.live import workflow as flow
     from temporalio.exceptions import ActivityError, ApplicationError
 
     wf = flow.LiveWorkflow()
-    wf.s = dict(id="pilot", spent=1, reserved=1, budget=7, operations=[], discussion_spent=int(discussion))
+    wf.s = {
+        "id": "pilot",
+        "spent": 1,
+        "reserved": 1,
+        "budget": 7,
+        "operations": [],
+        "discussion_spent": int(discussion),
+    }
     wf.persist = AsyncMock()
     exc = ActivityError(
         "activity failed",
@@ -129,8 +136,9 @@ def test_only_confirmed_local_blocks_release_own_hold(
 
 def test_worker_context_block_has_distinct_type(monkeypatch):
     from types import SimpleNamespace
-    from temporalio.exceptions import ApplicationError
+
     from sdlc_platform.live import activities as a
+    from temporalio.exceptions import ApplicationError
 
     monkeypatch.setattr(
         a.activity,
@@ -173,18 +181,19 @@ def test_only_scoped_exact_targets_and_bounded_local_imports():
 
 def test_manifest_measures_exact_wire_body_and_excludes_source(monkeypatch):
     from types import SimpleNamespace
+
     from sdlc_platform.live import models
     from sdlc_platform.live.policy import LocalModelBlock
 
     monkeypatch.setattr(
         models,
         "configuration",
-        lambda: dict(
-            roles={"planner": {"provider": "openai", "model": "example"}},
-            max_context_bytes=180000,
-            max_output_tokens=20,
-            prompt_version="test",
-        ),
+        lambda: {
+            "roles": {"planner": {"provider": "openai", "model": "example"}},
+            "max_context_bytes": 180000,
+            "max_output_tokens": 20,
+            "prompt_version": "test",
+        },
     )
     monkeypatch.setattr(models, "credential", lambda *args, **kwargs: "test")
     messages = []
