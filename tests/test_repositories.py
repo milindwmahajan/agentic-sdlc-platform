@@ -314,3 +314,31 @@ def test_named_endpoint_does_not_borrow_global_key(monkeypatch):
     )
     with pytest.raises(GateError, match="LIVE_COMPAT_NEW_API_KEY"):
         models.credential("openai_compatible", slot="new")
+
+
+def test_dollar_reservations():
+    from sdlc_platform.live.spending import reservation
+    from sdlc_platform.repositories.models import ModelSelection
+
+    roles = {key: {"provider": "openai", "model": "gpt-4.1"} for key in ModelSelection.model_fields}
+    cfg = {"roles": roles, "max_context_bytes": 67232, "max_output_tokens": 10000}
+    assert reservation({}, cfg) is None
+    p = {"run_budget_cents": 140}
+    result = reservation(p, cfg)
+    assert result == {
+        "limit_cents": 140,
+        "required_cents": 140,
+        "extra_call_cents": 28,
+        "execution_calls": 5,
+        "discussion_calls": 0,
+    }
+    assert reservation({"run_budget_cents": 224, "execution_call_limit": 6}, cfg)["discussion_calls"] == 2
+    with pytest.raises(GateError, match="too low"):
+        reservation({"run_budget_cents": 139}, cfg)
+    with pytest.raises(GateError, match="too low"):
+        reservation(p, {**cfg, "max_context_bytes": 200000})
+    roles["planner"] = {"provider": "openai_compatible", "model": "local"}
+    with pytest.raises(GateError, match="priced"):
+        reservation(p, cfg)
+    with pytest.raises(ValidationError):
+        RepositoryInput(**data(run_budget_cents=0))

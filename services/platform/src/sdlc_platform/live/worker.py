@@ -46,10 +46,17 @@ def readiness():
     if missing:
         return {"ready": False, "reason": "Configure locally: " + ", ".join(missing)}
     try:
-        catalog = model_catalog()
-        config = configuration()
+        try:
+            catalog = model_catalog()
+            config = configuration()
+        except GateError as exc:
+            return {"ready": False, "model_unavailable": True, "reason": str(exc)}
         if not any(option["available"] for option in catalog["options"]):
-            raise GateError("Configure a provider key for at least one approved model")
+            return {
+                "ready": False,
+                "model_unavailable": True,
+                "reason": "Configure a provider key for at least one approved model",
+            }
         image_id()
         from ..repositories.context import scope
         from ..stacks import PYTHON, list_adapters

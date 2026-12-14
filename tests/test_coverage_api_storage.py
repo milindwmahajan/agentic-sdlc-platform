@@ -628,6 +628,7 @@ def test_repository_model_overrides_do_not_change_global_selection(monkeypatch):
             "display_name": "Scoped",
             "model_selection": selection,
             "execution_call_limit": 6,
+            "run_budget_cents": 1025,
         }
     )
     with scope(store.execution(item["slug"])):
@@ -636,6 +637,7 @@ def test_repository_model_overrides_do_not_change_global_selection(monkeypatch):
         assert profile["selection"] == selection
         assert profile["project_override"] == "team/scoped"
         assert store.execution(item["slug"])["execution_call_limit"] == 6
+        assert store.execution(item["slug"])["run_budget_cents"] == 1025
     assert storage.get_model_profile() == {"revision": 1, "selection": defaults}
     limits = {"max_calls": 7, "max_completion_tokens": 123, "max_context_bytes": 1234, "max_repairs": 2}
     slug = item["slug"]
@@ -645,6 +647,7 @@ def test_repository_model_overrides_do_not_change_global_selection(monkeypatch):
         project = store.execution(slug)
         assert all(project[k] == v for k, v in limits.items())
         assert "execution_call_limit" not in project
+        assert "run_budget_cents" not in project
         assert "model_selection" not in project
     storage.runner_health({"ready": True, "model_config": {"max_calls": 10}})
     with scope(project):

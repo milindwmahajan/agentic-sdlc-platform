@@ -386,6 +386,8 @@ def test_live_catalog_and_models_all_branches(monkeypatch: pytest.MonkeyPatch, t
     with pytest.raises(GateError, match="LIVE_COMPAT_MY_EP_API_KEY"):
         models.credential("openai_compatible", slot="my-ep", auth_required=True)
 
+    with pytest.raises(GateError, match="reserved run budget"):
+        models.Model().complete("planner", "x" * 33000, {"repository_policy": {"run_budget_cents": 100}})
     # Model().complete with _model_config, unknown role, oversized payload, transport error
     cfg_now = models.configuration()
     with pytest.raises(GateError, match="Unknown agent role"):
@@ -2069,6 +2071,8 @@ def test_live_workflow_code_review_repair_and_retry_of(monkeypatch):
 
     def _run_review_case(
         *,
+        max_repairs=3,
+        spending=None,
         first_code_status="failed",
         first_sec_status="passed",
         second_code_status="passed",
@@ -2097,7 +2101,8 @@ def test_live_workflow_code_review_repair_and_retry_of(monkeypatch):
                         "base": {"sha": "b" * 40},
                         "baseline": [],
                         "issue": None,
-                        "profile": {"id": "p1", "repository": "o/r"},
+                        "profile": {"id": "p1", "repository": "o/r", "max_repairs": max_repairs},
+                        "spending": spending,
                         "model_config": {},
                         "plan": {
                             "steps": ["s1"],
@@ -2191,6 +2196,12 @@ def test_live_workflow_code_review_repair_and_retry_of(monkeypatch):
     assert s_ok["recovery_of"] == "parent-1"
     assert s_ok["spent"] == 8 and s_ok["budget"] == 10
 
+    limited = _run_review_case(max_repairs=0)
+    assert limited["state"] == "needs_attention" and limited["spent"] == 5
+    capped = _run_review_case(spending={"execution_calls": 5, "discussion_calls": 0})
+    assert capped["budget"] == 5 and capped["spent"] == 5 and capped["discussion_budget"] == 0
+    assert _run_review_case(max_repairs=1, repair_spend_test_cycles=1)["spent"] == 6
+
     # live_repair returns error -> stops cleanly
     s_err = _run_review_case(repair_error="Repair invalid")
     assert s_err["state"] == "needs_attention"
@@ -2200,12 +2211,16 @@ def test_live_workflow_code_review_repair_and_retry_of(monkeypatch):
     assert s_sec["state"] == "needs_attention"
 
     # Budget insufficient after test repairs during review-repair -> stops cleanly before seal/review
-    s_budget = _run_review_case(repair_spend_test_cycles=3)
+    s_budget = _run_review_case(repair_spend_test_cycles=3, max_repairs=4)
     assert s_budget["state"] == "needs_attention"
     assert s_budget["stop_code"] == "verification_budget" and s_budget["spent"] == 8
     # Existing Temporal histories must retain the previous stop point.
     with monkeypatch.context() as legacy:
-        legacy.setattr(FakeWF, "patched", staticmethod(lambda key: key != "reserve-verification-v1"))
+        legacy.setattr(
+            FakeWF,
+            "patched",
+            staticmethod(lambda key: key not in {"reserve-verification-v1", "project-repair-limit-v1"}),
+        )
         old = _run_review_case(repair_spend_test_cycles=3)
         assert old["spent"] == 9 and old["state"] == "needs_attention"
 

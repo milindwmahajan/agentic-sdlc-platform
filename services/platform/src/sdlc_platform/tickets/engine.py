@@ -10,6 +10,8 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from ..domain import digest
 from ..live.catalog import resolve_selection
+from ..live.policy import GateError
+from ..live.spending import reservation
 from ..storage import get_model_profile, reserve_live_run, runner_health
 from . import store
 from .broker import fresh_ticket, github_issues
@@ -67,6 +69,9 @@ async def dispatch_row(client, row):
         await asyncio.to_thread(store.finish, run_id, "blocked", str(exc))
         return
     state = await asyncio.to_thread(runner_health)
+    if state.get("model_unavailable") and not row["dispatch"]:
+        await asyncio.to_thread(store.finish, run_id, "blocked", state["reason"])
+        return
     if not state.get("ready"):
         await asyncio.to_thread(store.finish, run_id, "queued", "Waiting for configured live runner")
         return
@@ -74,7 +79,17 @@ async def dispatch_row(client, row):
     if not dispatch:
         saved = await asyncio.to_thread(get_model_profile)
         selection = saved["selection"] or state["model_catalog"]["defaults"]
-        config = resolve_selection(selection, state["model_catalog"], state["model_config"])
+        try:
+            config = resolve_selection(selection, state["model_catalog"], state["model_config"])
+            reservation(row.get("repository_profile") or {}, config)
+        except GateError as exc:
+            await asyncio.to_thread(
+                store.finish,
+                run_id,
+                "blocked",
+                f"{exc}. Check project models and credentials, then start the ticket again.",
+            )
+            return
         data = {
             "title": t.title,
             "requirement": t.body,
