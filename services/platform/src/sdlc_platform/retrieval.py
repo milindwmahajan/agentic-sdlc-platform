@@ -169,7 +169,9 @@ MAX_CONTEXT_CHARS = 220_000
 
 
 def plan_sources(context):
-    """Only existing application paths can be pinned. Never open a path from plan text."""
+    """Pin existing source and editable documentation without opening paths from plan text."""
+    from .repositories.models import allowed
+
     steps = (context.get("plan") or {}).get("steps", [])
     profile = context.get("profile", {})
     stack = adapter(profile)
@@ -181,7 +183,13 @@ def plan_sources(context):
         if safe_path(path)
         and (not root or path.startswith(root + "/"))
         and (path in names or (root and path[len(root) + 1 :] in names))
-        and PurePosixPath(path).suffix in SOURCE_SUFFIXES[stack]
+        and (
+            PurePosixPath(path).suffix in SOURCE_SUFFIXES[stack]
+            or (
+                path.endswith(".md")
+                and (allowed(path, profile) if profile.get("registry_revision") else path == "README.md")
+            )
+        )
         and not is_test(path, stack, root)
     }
 
