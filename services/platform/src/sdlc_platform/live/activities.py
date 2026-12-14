@@ -650,7 +650,9 @@ def repair_feedback(failures, files):
     }
     result = []
     for index, failure in enumerate(failures):
-        item = {**failure, "finding_id": f"F-{index + 1}"}
+        # The immutable report is sent once in verification_reports.
+        item = {k: v for k, v in failure.items() if k not in {"criterion_cases", "test_modules"}}
+        item["report_index"] = index
         if failure.get("code"):
             item["guidance"] = guidance.get(failure["code"], "Resolve this lint rule without suppressing it.")
             lines = files.get(failure.get("path"), "").splitlines()
@@ -697,7 +699,7 @@ def repair_feedback(failures, files):
             reported_test_failures(item.get("summary", "")) if item.get("kind") in REPAIR_TEST_CHECKS else []
         )
         if nodes:
-            for outcome, node in nodes[:30]:
+            for outcome, node in nodes:
                 expanded.append(
                     {
                         **item,
