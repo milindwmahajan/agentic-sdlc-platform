@@ -242,10 +242,10 @@ CONCURRENCY_GUIDANCE = (
 
 
 def model_context(context: dict, files: dict | None = None):
-    validate_run_configuration(context["model_config"])
     from ..retrieval import context_source
 
     try:
+        validate_run_configuration(context["model_config"])
         source, retrieval = context_source(context, files)
     except GateError as exc:
         raise LocalModelBlock(str(exc)) from exc
@@ -670,7 +670,7 @@ def repair_feedback(failures, files):
     for index, failure in enumerate(failures):
         # The immutable report is sent once in verification_reports.
         item = {k: v for k, v in failure.items() if k not in {"criterion_cases", "test_modules"}}
-        item["report_index"] = index
+        item["report_index"] = index  # zero-based index in verification_reports
         if failure.get("code"):
             item["guidance"] = guidance.get(failure["code"], "Resolve this lint rule without suppressing it.")
             lines = files.get(failure.get("path"), "").splitlines()
@@ -731,7 +731,7 @@ def repair_feedback(failures, files):
     expanded.extend(candidate_hazards(files))
     # Do not silently omit failures beyond the structured repair contract.
     if len(expanded) > 40:
-        raise GateError("Too many distinct repair findings; human review required")
+        raise LocalModelBlock("Too many distinct repair findings; human review required")
     for index, item in enumerate(expanded):
         item["finding_id"] = f"F-{index + 1}"
     return expanded

@@ -59,6 +59,8 @@ def _percentile(values: list[float], pct: float) -> float | None:
 
 
 STOP_LABELS = {
+    "local_model_block": "Blocked before the agent call",
+    "missing_runtime_change": "Application change missing",
     "verification_budget": "Insufficient verification budget",
     "base_changed": "Base branch changed",
     "test_author_schema": "Invalid test-agent format",

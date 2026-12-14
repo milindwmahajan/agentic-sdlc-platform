@@ -60,7 +60,8 @@ type Run = {
   merge_result?: {sha:string};
   task_contract?: string;
   model_config?: { roles: Record<string, {provider: string; model: string}> };
-  model_usage?: { role: string; provider?: string; model: string; usage: { total_tokens?: number } }[];
+  model_usage?: { role: string; provider?: string; model: string; usage: { total_tokens?: number };
+    context_manifest?: {bytes:number;limit:number;planned:string[];included:string[];trimmed:string[];near_limit:string[]} }[];
   trace?: {
     provider: string;
     trace_id: string;
@@ -108,6 +109,8 @@ const recoveryAdvice:Record<string,string> = {
   test_author_policy: "Review allowed test paths. The test agent must add new tests and preserve existing tests.",
   repair_rejected: "Check the repair error in the timeline and the permitted file scope before retrying.",
   implementation_schema: "Check the field errors in the timeline and the implementation model’s structured output support before retrying.",
+  local_model_block: "Check the timeline for the local validation failure. Resolve it before requesting another paid run.",
+  missing_runtime_change: "Check that the plan identifies the source files that implement the requested behavior. The submitted change did not modify application code.",
   missing_unit_tests: "Review the required unit tests and permitted test paths before starting a new implementation.",
   implementation_policy: "Check the rejected file or operation against the repository’s approved scope.",
   model_schema_or_policy: "Inspect the model response error and the approved file scope before retrying.",
@@ -966,6 +969,9 @@ function App() {
                   </div>
                   {isLive && run.spending && <p className="helper">Estimated run limit ${(run.spending.limit_cents/100).toFixed(2)} · Five required roles ${(run.spending.required_cents/100).toFixed(2)} · Reserve per extra call ${(run.spending.extra_call_cents/100).toFixed(2)}</p>}
                   {isLive && run.discussion_enabled && <p className="helper">Discussion calls: {run.discussion_spent ?? 0}/{run.discussion_budget}. Completed or reserved calls: {run.spent + run.reserved + (run.discussion_spent ?? 0)}.</p>}
+                  {isLive && run.operations?.filter(op=>op.outcome==="blocked_locally").map((op,i)=>
+                    <p className="helper" key={i}>{label(op.activity)} stopped before the agent call. Its reservation was released. Other completed calls still count.</p>
+                  )}
                   {isLive && terminal && run.reserved > 0 && <p className="warning">{run.reserved} call outcome(s) remain unconfirmed. The run has stopped; this does not mean a call is still running. Provider usage may have been incurred. Check diagnostic details before starting another paid run.</p>}
                   {isLive && run.estimated_cost_usd == null && run.recorded_cost_range_usd &&
                     <p className="helper">Recorded usage only · {run.recorded_cost_range_usd.map(cost => "$" + cost.toFixed(4)).join(" – ")}. Bounds use available cache pricing and exclude unreported calls.</p>}
@@ -1125,7 +1131,23 @@ function App() {
                   </div>
                 )}
                 {isLive && !!run.verification_failures?.length && <div className="panel"><h2>Verification failures</h2><p>Pre-publication checks. Repeated failures on unchanged inputs can stop repair early.</p><ul>{run.verification_failures.map((failure, i) => <li key={i}>{failure.code ? `${failure.path}:${failure.line} · ${failure.code}` : failure.kind}<pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{failure.summary}</pre></li>)}</ul></div>}
-                {isLive && !!run.model_usage?.length && <div className="panel"><h2>Model usage</h2><p>Reported tokens per completed call. Failed calls may incur usage not reported here.</p><ul>{run.model_usage.map((u, i) => <li key={i}>{label(u.role)} · {u.provider || "model provider"} / {u.model} · {u.usage.total_tokens ?? "unknown"} tokens</li>)}</ul></div>}
+                {isLive && !!run.model_usage?.length && <div className="panel">
+                  <h2>Model usage</h2>
+                  <p>Reported tokens per completed call. Failed calls may incur usage not reported here.</p>
+                  <ul>{run.model_usage.map((u, i) => {
+                    const context = u.context_manifest;
+                    return <li key={i}>
+                      {label(u.role)} · {u.provider || "model provider"} / {u.model} · {u.usage.total_tokens ?? "unknown"} tokens
+                      {context && <details className="source-context">
+                        <summary>Source context · {context.included.length} file{context.included.length === 1 ? "" : "s"} · {context.bytes.toLocaleString()} of {context.limit.toLocaleString()} bytes</summary>
+                        <p>Full files in the user message. Snippets and path references are excluded from this list.</p>
+                        {!!context.near_limit.length && <p className="warning">Near the 60,000 character edit limit. Consider splitting changes to {context.near_limit.join(", ")}.</p>}
+                        {context.included.map(path=><div key={path}><code>{path}</code>{context.planned.includes(path) && " · Required by plan"}</div>)}
+                        {!!context.trimmed.length && <p>Optional files removed to fit the request · {context.trimmed.join(", ")}</p>}
+                      </details>}
+                    </li>;
+                  })}</ul>
+                </div>}
                 <div className="panel">
                   <div className="section-title">
                     <h2>Run timeline</h2>

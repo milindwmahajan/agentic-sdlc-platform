@@ -23,7 +23,7 @@ test("live run uses its own endpoint and never claims CI or merge completion", a
     events: [], repository: "example/task-tracker-pilot", base: "base",
     pr: {url: "https://github.com/example/task-tracker-pilot/pull/2", number: 2, candidate: "a".repeat(40)},
     model_config: {roles: {implementer: {provider:"openai", model:"example-model"}}},
-    model_usage: [{role: "implementer", provider: "openai", model:"example-model", usage:{total_tokens:200}}]};
+    model_usage: [{role: "implementer", provider: "openai", model:"example-model", usage:{total_tokens:200},context_manifest:{bytes:1500,limit:2000,planned:["src/store.py"],included:["src/store.py"],trimmed:["README.md"],near_limit:[]}}]};
   await page.route("**/v1/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/v1/model-profile") return route.fulfill({json:{revision:0,selection:null,catalog:modelCatalog}});
@@ -48,6 +48,9 @@ test("live run uses its own endpoint and never claims CI or merge completion", a
   await expect(page.getByText("Local tests and agent reviews passed.", {exact:false})).toContainText("does not claim CI or merge has completed");
   await expect(page.getByRole("button", {name: "Acknowledge simulated review"})).toHaveCount(0);
   await expect(page.getByRole("link", {name: "View diagnostic details"})).toHaveAttribute("href", "/v1/runs/live-fixture/diagnostics");
+  await page.getByText(/Source context · 1 file/).first().click();
+  await expect(page.getByText(/Required by plan/).first()).toBeVisible();
+  await expect(page.getByText(/Optional files removed/).first()).toContainText("README.md");
   await page.getByText("Acceptance criteria · independent tests").click();
   await expect(page.getByText(/test_ac1_returns_created/)).toBeVisible();
   await expect(page.getByText("Advisory notes", {exact:true})).toBeVisible();
@@ -98,6 +101,23 @@ test("stopped live run shows the failing test and repair count", async ({ page }
   await expect(page.getByText(/Review the failing tests and the last repair/)).toBeVisible();
   await expect(page.getByText("Repeated failures on unchanged inputs can stop repair early.", {exact:false})).toBeVisible();
   await expect(page.getByText("See the timeline for the last recorded step.", {exact:false})).toHaveCount(0);
+});
+
+test("a local block is separate from unknown provider usage", async ({page})=>{
+  const run = {id:"live-local", mode:"live", title:"Update delivery", requirement:"Record delivery",
+    criteria:["Delivery recorded"],state:"needs_attention",revision:4,generation:1,budget:7,spent:2,
+    reserved:0,cycle:1,evidence:[],operations:[{outcome:"blocked_locally",activity:"live_repair"}],
+    stop_reason:{code:"local_model_block",label:"Blocked before the agent call"},
+    events:[{sequence:1,state:"needs_attention",message:"Required context exceeds the limit",timestamp:"2026-12-13T12:00:00Z"}]};
+  await page.route("**/v1/**",route=>{
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({json:path.endsWith("/status")?{ready:true}:path.endsWith("/health")?{status:"ok"}:path==="/v1/runs"?[run]:run});
+  });
+  await page.goto("/");
+  await expect(page.getByText(/Its reservation was released/)).toBeVisible();
+  await expect(page.getByText(/remain unconfirmed/)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText(/Its reservation was released/)).toBeVisible();
 });
 
 test("inconclusive review and unconfirmed call are not presented as a pass or running work", async ({page}) => {

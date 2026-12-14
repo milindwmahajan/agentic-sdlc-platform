@@ -6,7 +6,7 @@ import pytest
 from sdlc_platform import retrieval
 from sdlc_platform.live.activities import repair_feedback
 from sdlc_platform.live.models import model_payload
-from sdlc_platform.live.policy import GateError, SourceEdit, _expanded_files
+from sdlc_platform.live.policy import GateError, LocalModelBlock, SourceEdit, _expanded_files
 
 
 @pytest.mark.parametrize(
@@ -76,7 +76,7 @@ def test_more_than_thirty_nodes_do_not_disappear():
     ]
     result = repair_feedback(reports, {})
     assert len(result) == 40 and result[-1]["report_index"] == 1
-    with pytest.raises(GateError, match="Too many"):
+    with pytest.raises(LocalModelBlock, match="Too many"):
         repair_feedback(reports + [reports[-1]], {})
 
 
@@ -183,7 +183,6 @@ def test_manifest_measures_exact_wire_body_and_excludes_source(monkeypatch):
     from types import SimpleNamespace
 
     from sdlc_platform.live import models
-    from sdlc_platform.live.policy import LocalModelBlock
 
     monkeypatch.setattr(
         models,

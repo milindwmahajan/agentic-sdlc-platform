@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Implementation and repair keep in-scope source paths named by the plan. Model usage now shows the full files included, optional files trimmed and request size.
+- Repair feedback references each verification report once. The controller stops when more than 40 findings require review and rejects unchanged repairs.
+- Runtime plans require a real source diff. Test-only output can use the existing bounded correction when budget permits.
+- Confirmed local model blocks release their own reservations. Uncertain provider outcomes still block blind retries. Historical holds remain unchanged.
+
 - Fixed setup with only compatible providers, including authentication-free endpoints, named credentials and ambiguous model IDs. Provider setup remains accessible without an active default.
 - Ticket intake reports unavailable models and budget failures as blocked. Review repairs and verification repairs share the operator repair limit.
 - Added an optional estimated USD limit per live run, including plan discussions. See [setup and limitations](docs/project-settings.md).

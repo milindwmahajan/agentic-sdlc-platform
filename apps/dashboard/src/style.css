@@ -859,3 +859,7 @@ kbd {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;padd
 .project-settings h3 {margin:0 0 10px;}
 .project-suggestion {display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--border);}
 .project-suggestion p {margin:4px 0 0;}
+
+.source-context { margin: .5rem 0 1rem; overflow-wrap: anywhere; }
+.source-context summary { cursor: pointer; font-weight: 600; }
+.source-context code { white-space: normal; }
