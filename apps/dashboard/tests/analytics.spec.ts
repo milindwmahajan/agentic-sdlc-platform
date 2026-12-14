@@ -118,6 +118,7 @@ function result(mode: string) {
     ],
     completed_call_accounting: 3,
     reserved_or_unconfirmed_calls: 0,
+    locally_blocked_calls: 2,
     open_intervals: 2,
     invalid_intervals: 0,
     undated_runs: 1,
@@ -148,6 +149,7 @@ test('analytics separates modes, scopes and windows in both themes with v2 drill
   await expect(page.getByRole('region', { name: 'Ticket delivery ledger' })).toContainText('[Search 01] Find tasks');
   await expect(page.getByRole('img', { name: 'Delivery stage counts' })).toContainText('Confirmed merges');
 
+  await expect(page.getByText(/2 blocked locally before dispatch/)).toBeVisible();
   await page.getByText('Inspect revisions and attempts').click();
   await expect(page.getByRole('table',{name:'Revision history'})).toContainText('needs_attention');
   await expect(page.getByRole('link',{name:'Manual PR #5'})).toHaveAttribute('href','https://github.com/owner/repo/pull/5');

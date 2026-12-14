@@ -74,6 +74,8 @@ async def discuss(request: dict):
 @activity.defn(name="live_implement")
 async def implement(context: dict):
     CALLS.append((context["requirement"], "implement"))
+    if context["requirement"] == "local block":
+        raise ApplicationError("Cannot fit the request", type="StudioLocalModelBlockV1", non_retryable=True)
     if context["requirement"] == "changed requirement":
         raise ApplicationError("Ticket changed", non_retryable=True)
     await asyncio.sleep(0.5)
@@ -354,6 +356,14 @@ async def main():
             assert CALLS.count(("protected reviews", "repair")) == 1
             assert ("protected reviews", "publish") not in CALLS
             print("PASS seven-call cap protects mandatory verification after schema correction", flush=True)
+
+            blocked, snapshot = await start(env.client, "local block")
+            await act(blocked, snapshot)
+            final = await blocked.result()
+            assert final["state"] == "needs_attention" and final["spent"] == 1 and not final["reserved"]
+            assert final["operations"][-1]["outcome"] == "blocked_locally"
+            assert final["stop_code"] == "local_model_block"
+            print("PASS typed pre-dispatch failure releases just its own reservation", flush=True)
 
             failed_impl, snapshot = await start(env.client, "invalid implementation")
             await act(failed_impl, snapshot)

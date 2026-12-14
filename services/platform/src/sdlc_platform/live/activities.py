@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from ..stacks import PYTHON, adapter, get_adapter, is_test
+from ..stacks import PYTHON, SOURCE_SUFFIXES, adapter, get_adapter, is_test
 from . import diagnostics, prompts, tracing
 from .acceptance_contract import validate_title_examples
 from .baseline import enforce_baseline_evidence
@@ -21,6 +21,7 @@ from .policy import (
     EditFormatError,
     GateError,
     ImplementationChanges,
+    LocalModelBlock,
     Plan,
     PlanDiscussion,
     RepairChanges,
@@ -69,7 +70,7 @@ def _normalize_plan(value):
     cleaned = {
         k: v
         for k, v in value.items()
-        if k in {"steps", "risks", "questions", "decisions", "acceptance_tests"}
+        if k in {"steps", "risks", "questions", "decisions", "acceptance_tests", "change_kind"}
     }
     for field in ("steps", "risks", "decisions"):
         if isinstance(cleaned.get(field), list):
@@ -220,6 +221,7 @@ def guarded(fn):
             reason = str(exc) if isinstance(exc, GateError) else f"{fn.__name__}: {type(exc).__name__}"
             raise ApplicationError(
                 f"{reason} [diagnostic: {ref}]",
+                type="StudioLocalModelBlockV1" if isinstance(exc, LocalModelBlock) else None,
                 non_retryable=fn.__name__ != "live_publish",
             ) from None
         finally:
@@ -240,10 +242,13 @@ CONCURRENCY_GUIDANCE = (
 
 
 def model_context(context: dict, files: dict | None = None):
-    validate_run_configuration(context["model_config"])
     from ..retrieval import context_source
 
-    source, retrieval = context_source(context, files)
+    try:
+        validate_run_configuration(context["model_config"])
+        source, retrieval = context_source(context, files)
+    except GateError as exc:
+        raise LocalModelBlock(str(exc)) from exc
     payload = {
         "retrieval": retrieval,
         "_model_config": context["model_config"],
@@ -508,6 +513,19 @@ def live_implement(context: dict) -> dict:
         files = apply_changes(context["files"], changes, "implementer")
         if not any(is_test(p, stack_id, ws_root) and p not in context["files"] for p in files):
             raise GateError("Implementation must include new unit tests")
+        if (context.get("plan") or {}).get("change_kind") == "runtime" and not any(
+            files[p] != context["files"].get(p)
+            and Path(p).suffix in SOURCE_SUFFIXES[stack_id]
+            and not is_test(p, stack_id, ws_root)
+            for p in files
+        ):
+            reason = "Approved runtime change has no changed application source. Include the implementation and its integration with new tests."
+            return {
+                "error": reason,
+                "usage": usage,
+                "schema_feedback": reason,
+                "stop_code": "missing_runtime_change",
+            }
     except ValidationError as exc:
         diagnostics.failure(exc)
         # Send only known schema locations and error codes, never rejected source or input values.
@@ -562,7 +580,7 @@ def live_test_author(request: dict) -> dict:
         "test_author",
         prompts.get_prompt("test_author_create_task" if legacy else "test_author_default").instructions,
         {
-            **model_context(request["context"], candidate),
+            **model_context({**request["context"], "pin_plan_sources": False}, candidate),
             "existing_paths": sorted(candidate),
             "immutable_test_paths": sorted(p for p in candidate if is_test(p, stack_id, ws_root)),
             **(
@@ -650,7 +668,9 @@ def repair_feedback(failures, files):
     }
     result = []
     for index, failure in enumerate(failures):
-        item = {**failure, "finding_id": f"F-{index + 1}"}
+        # The immutable report is sent once in verification_reports.
+        item = {k: v for k, v in failure.items() if k not in {"criterion_cases", "test_modules"}}
+        item["report_index"] = index  # zero-based index in verification_reports
         if failure.get("code"):
             item["guidance"] = guidance.get(failure["code"], "Resolve this lint rule without suppressing it.")
             lines = files.get(failure.get("path"), "").splitlines()
@@ -697,7 +717,7 @@ def repair_feedback(failures, files):
             reported_test_failures(item.get("summary", "")) if item.get("kind") in REPAIR_TEST_CHECKS else []
         )
         if nodes:
-            for outcome, node in nodes[:30]:
+            for outcome, node in nodes:
                 expanded.append(
                     {
                         **item,
@@ -711,7 +731,7 @@ def repair_feedback(failures, files):
     expanded.extend(candidate_hazards(files))
     # Do not silently omit failures beyond the structured repair contract.
     if len(expanded) > 40:
-        raise GateError("Too many distinct repair findings; human review required")
+        raise LocalModelBlock("Too many distinct repair findings; human review required")
     for index, item in enumerate(expanded):
         item["finding_id"] = f"F-{index + 1}"
     return expanded
@@ -766,6 +786,8 @@ def live_repair(request: dict) -> dict:
         # then overlay only validated replacements on the complete current candidate.
         apply_changes(context["files"], changes, "implementer")
         files = {**request["files"], **{f.path: f.content for f in changes.files}}
+        if files == request["files"]:
+            raise GateError("Repair made no change. Inspect the failed checks before retrying.")
         validate_candidate_size(files, context["files"])
         return {
             "files": files,
@@ -802,7 +824,7 @@ def live_test_repair(request: dict) -> dict:
         "test_author",
         prompts.get_prompt("test_repair").instructions,
         {
-            **model_context(context, request["files"]),
+            **model_context({**context, "pin_plan_sources": False}, request["files"]),
             "failures": feedback,
             "editable_files": sorted(allowed),
             "output_schema": RepairChanges.model_json_schema(),
@@ -913,7 +935,7 @@ def live_review(request: dict) -> dict:
     kind = request["kind"]
     if kind not in {"code_review", "security_review"}:
         raise GateError("Unknown review role")
-    review_context = dict(request["context"])
+    review_context = dict(request["context"], pin_plan_sources=False)
     hints = contract_review_hints(review_context, request["files"]) if kind == "code_review" else []
     if review_context.get("retrieval_enabled"):
         review_context["base"] = {"sha": request["candidate"]}

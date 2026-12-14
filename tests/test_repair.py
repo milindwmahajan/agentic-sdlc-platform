@@ -338,3 +338,10 @@ def test_empty_repair_is_invalid():
     )
     with pytest.raises(ValidationError):
         proposal.expand({})
+
+
+def test_unchanged_repair_is_rejected_and_accounted(repair_setup):
+    request, output = repair_setup
+    output["files"][0]["content"] = "bad"
+    result = activities.live_repair.__wrapped__(request)
+    assert "no change" in result["error"] and result["usage"]["role"] == "implementer"

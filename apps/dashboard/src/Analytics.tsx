@@ -480,6 +480,7 @@ export function Analytics({ onOpenRun }: { onOpenRun?: (id: string, repository?:
             <section className="panel">
               <h3>Token economics &amp; role telemetry</h3>
               <p>USD estimates use the December 11, 2026 standard text API rate card and reported token usage. Account discounts, taxes, and tool fees are excluded. A dash means the estimate is unavailable.</p>
+              {data.locally_blocked_calls > 0 && <p>{data.locally_blocked_calls} blocked locally before dispatch. These agent calls are excluded from spend.</p>}
               {partialCost && <p className="cost-coverage">Partial coverage · {economics.priced_calls} of {economics.expected_calls} calls priced. Known subtotal {usdText(economics.priced_subtotal_usd)}.</p>}
               <p>
                 {data.completed_call_accounting} completed call accounting · {data.reserved_or_unconfirmed_calls}{' '}
