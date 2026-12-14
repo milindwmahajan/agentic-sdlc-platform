@@ -421,6 +421,16 @@ def finish(job, status, result, drafts=None):
                     last_error=result.get("message", "Generation failed"),
                     revision=e["revision"] + 1,
                 )
+                if usage := result.get("usage"):
+                    from ..analytics_pricing import recorded_cost_range
+
+                    e.setdefault("rejected_plans", []).append(
+                        {
+                            "job_id": job["id"],
+                            "tokens": (usage.get("usage") or {}).get("total_tokens"),
+                            "estimated_usd": recorded_cost_range({"model_usage": [usage]}),
+                        }
+                    )
                 epics.put(c, e)
         c.execute(
             "UPDATE backlog_jobs SET status=%s,result=%s WHERE id=%s", (status, Jsonb(result), job["id"])

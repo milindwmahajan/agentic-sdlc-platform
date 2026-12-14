@@ -298,8 +298,12 @@ PROMPTS: dict[str, PromptSpec] = {
     "epic_architect": PromptSpec(
         name="epic_architect",
         role="planner",
-        version="v2",
+        version="v3",
         instructions=(
+            "Use a nested draft object on each ticket. Put key, sequence (integer), priority, size, "
+            "likely_files, duplicate_notes and blocked_by on the ticket. Each ticket dependency is "
+            "an object with key and reason. Inside draft use a plain string for dependencies, an empty "
+            "blocked_by array, and an array of strings for acceptance_criteria. "
             "Act as a product planning architect and critical pre-mortem reviewer. Inspect the goal, repository_tree, "
             "repository_context, and existing backlog/issues. Ask concrete business clarification questions instead of "
             "inventing rules. Propose at most ten small, testable tickets with stable local keys, priorities, size "

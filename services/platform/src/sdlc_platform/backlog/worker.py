@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from ..live import diagnostics, prompts, tracing
 from ..live.catalog import resolve_selection
-from ..live.models import Model, configuration
+from ..live.models import InvalidProviderOutput, Model, configuration
 from ..live.policy import GateError, profile
 from ..live.providers import GitHub
 from ..live.staging import scoped_path
@@ -129,6 +129,18 @@ def normalize_ai_proposal(raw: Any) -> Any:
     return cleaned
 
 
+class RejectedProposal(GateError):
+    """Preserve a completed call without storing the rejected model content."""
+
+    def __init__(self, error, usage):
+        # Extra field names and validation inputs can contain arbitrary model output.
+        codes = sorted({item["type"] for item in error.errors(include_input=False, include_url=False)})
+        super().__init__(
+            f"Model output failed schema validation ({error.error_count()} errors, {', '.join(codes[:5])}). No automatic retry. Manual editing remains available."
+        )
+        self.record = usage
+
+
 def draft_with_ai(job):
     p = job["payload"]
     epic = job.get("kind") == "epic_ai"
@@ -186,7 +198,11 @@ def draft_with_ai(job):
         span.set_outputs({"has_usage": bool(usage), "kind": job_kind})
     if epic:
         normalized = normalize_ai_proposal(result)
-        return Proposal.model_validate(normalized).model_dump(), {
+        try:
+            proposal = Proposal.model_validate(normalized).model_dump()
+        except ValidationError as exc:
+            raise RejectedProposal(exc, usage) from None
+        return proposal, {
             "usage": usage,
             "base_sha": base["sha"],
             "context_digest": fingerprint(context),
@@ -256,6 +272,8 @@ def scoped_process(job):
         )
         status = result.pop("status")
         store.finish(job, status, result)
+    except (RejectedProposal, InvalidProviderOutput) as exc:
+        store.finish(job, "failed", {"message": str(exc), "usage": exc.record})
     except Exception as exc:  # noqa: BLE001 -- never retry a potentially billed or externally committed operation
         if isinstance(exc, (GateError, store.Conflict)):
             message = str(exc)
