@@ -79,3 +79,75 @@ def test_more_than_thirty_nodes_do_not_disappear():
     assert len(result) == 40 and result[-1]["report_index"] == 1
     with pytest.raises(GateError, match="Too many"):
         repair_feedback(reports + [reports[-1]], {})
+
+
+@pytest.mark.parametrize(
+    "discussion,typed,patched,attempts,release",
+    [
+        (False, True, True, 1, True),
+        (True, True, True, 1, True),
+        (False, False, True, 1, False),
+        (False, True, False, 1, False),
+        (False, True, True, 2, False),
+    ],
+)
+def test_only_confirmed_local_blocks_release_own_hold(
+    monkeypatch, discussion, typed, patched, attempts, release
+):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from sdlc_platform.live import workflow as flow
+    from temporalio.exceptions import ActivityError, ApplicationError
+
+    wf = flow.LiveWorkflow()
+    wf.s = dict(id="pilot", spent=1, reserved=1, budget=7, operations=[], discussion_spent=int(discussion))
+    wf.persist = AsyncMock()
+    exc = ActivityError(
+        "activity failed",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="local",
+        activity_type="live_repair",
+        activity_id="id",
+        retry_state=None,
+    )
+    exc.__cause__ = ApplicationError(
+        "unable to proceed", type="StudioLocalModelBlockV1" if typed else "Unknown"
+    )
+    monkeypatch.setattr(flow.workflow, "execute_activity", AsyncMock(side_effect=exc))
+    monkeypatch.setattr(flow.workflow, "patched", lambda name: patched)
+    with pytest.raises(ActivityError):
+        asyncio.run(
+            wf.operation(
+                "live_discuss_plan" if discussion else "live_repair", {}, int(not discussion), attempts
+            )
+        )
+    assert wf.s["spent"] == 1 and wf.s["reserved"] == 1 + int(not discussion and not release)
+    assert wf.s["discussion_spent"] == int(discussion and not release)
+    assert wf.s["operations"][0]["outcome"] == ("blocked_locally" if release else "unconfirmed")
+
+
+def test_worker_context_block_has_distinct_type(monkeypatch):
+    from types import SimpleNamespace
+    from temporalio.exceptions import ApplicationError
+    from sdlc_platform.live import activities as a
+
+    monkeypatch.setattr(
+        a.activity,
+        "info",
+        lambda: SimpleNamespace(workflow_id="id", workflow_run_id="r", activity_id="a", attempt=1),
+    )
+    monkeypatch.setattr(a, "validate_run_configuration", lambda cfg: None)
+    monkeypatch.setattr(
+        retrieval,
+        "context_source",
+        lambda *args: (_ for _ in ()).throw(GateError("Required context too large")),
+    )
+
+    @a.guarded
+    def example(req):
+        return a.model_context(req)
+
+    with pytest.raises(ApplicationError) as error:
+        example({"model_config": {}})
+    assert error.value.type == "StudioLocalModelBlockV1"

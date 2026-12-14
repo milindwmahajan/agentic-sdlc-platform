@@ -324,7 +324,7 @@ def summarize(
     )
     matched_tasks = defaultdict(dict)
     model_cards: dict[tuple[str, str], dict] = {}
-    calls = unconfirmed = 0
+    calls = unconfirmed = local_blocks = 0
     total_in = total_out = total_tok = productive_tok = failed_tok = in_progress_tok = 0
     total_cost: float | None = None
     daily: dict[str, dict] = {}
@@ -427,6 +427,7 @@ def summarize(
         if mode == "live":
             calls += r.get("spent", 0) + r.get("discussion_spent", 0)
             unconfirmed += r.get("reserved", 0)
+            local_blocks += sum(op.get("outcome") == "blocked_locally" for op in r.get("operations", []))
             for record in r.get("model_usage", []):
                 role = record.get("role", "unknown")
                 provider = record.get("provider", "unknown")
@@ -864,6 +865,7 @@ def summarize(
         ],
         "completed_call_accounting": calls,
         "reserved_or_unconfirmed_calls": unconfirmed,
+        "locally_blocked_calls": local_blocks,
         "undated_runs": undated,
         "notes": [
             "Run cohort is selected by first recorded event; ticket approvals use their own approval dates. Counts have different units and are not conversion percentages.",

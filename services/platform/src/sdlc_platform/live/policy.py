@@ -19,6 +19,10 @@ class GateError(ValueError):
     pass
 
 
+class LocalModelBlock(GateError):
+    """Confirmed preparation failure before the agent provider was called."""
+
+
 MAX_CHANGE_BYTES = 240_000
 MAX_REPO_BYTES = 5_000_000
 

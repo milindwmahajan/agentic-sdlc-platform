@@ -21,6 +21,7 @@ from .policy import (
     EditFormatError,
     GateError,
     ImplementationChanges,
+    LocalModelBlock,
     Plan,
     PlanDiscussion,
     RepairChanges,
@@ -220,6 +221,7 @@ def guarded(fn):
             reason = str(exc) if isinstance(exc, GateError) else f"{fn.__name__}: {type(exc).__name__}"
             raise ApplicationError(
                 f"{reason} [diagnostic: {ref}]",
+                type="StudioLocalModelBlockV1" if isinstance(exc, LocalModelBlock) else None,
                 non_retryable=fn.__name__ != "live_publish",
             ) from None
         finally:
@@ -243,7 +245,10 @@ def model_context(context: dict, files: dict | None = None):
     validate_run_configuration(context["model_config"])
     from ..retrieval import context_source
 
-    source, retrieval = context_source(context, files)
+    try:
+        source, retrieval = context_source(context, files)
+    except GateError as exc:
+        raise LocalModelBlock(str(exc)) from exc
     payload = {
         "retrieval": retrieval,
         "_model_config": context["model_config"],

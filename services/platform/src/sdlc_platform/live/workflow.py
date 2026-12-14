@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from ..domain import digest, event, new_state, public_state
@@ -234,13 +234,31 @@ class LiveWorkflow:
             raise InterruptedError
         if self.compact_inputs:
             value = compact_candidate(value)
-        result = await workflow.execute_activity(
-            name,
-            value,
-            start_to_close_timeout=timedelta(minutes=10),
-            schedule_to_close_timeout=timedelta(minutes=12),
-            retry_policy=RetryPolicy(maximum_attempts=attempts),
-        )
+        try:
+            result = await workflow.execute_activity(
+                name,
+                value,
+                start_to_close_timeout=timedelta(minutes=10),
+                schedule_to_close_timeout=timedelta(minutes=12),
+                retry_policy=RetryPolicy(maximum_attempts=attempts),
+            )
+        except ActivityError as exc:
+            # Only the single-attempt worker can certify a local rejection.
+            # Timeouts and lost responses retain their original holds.
+            if (
+                record
+                and record["calls"]
+                and attempts == 1
+                and isinstance(exc.cause, ApplicationError)
+                and exc.cause.type == "StudioLocalModelBlockV1"
+                and workflow.patched("local-model-block-v1")
+            ):
+                record["outcome"] = "blocked_locally"
+                self.s["reserved"] -= model_calls
+                if record["budget"] == "discussion":
+                    self.s["discussion_spent"] -= 1
+                self.s["stop_code"] = "local_model_block"
+            raise
         self.s["reserved"] -= model_calls
         self.s["spent"] += model_calls
         if record:
