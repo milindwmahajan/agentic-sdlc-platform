@@ -97,6 +97,10 @@ class Changes(BaseModel):
     files: list[FileChange] = Field(min_length=1, max_length=12)
 
 
+class EditFormatError(GateError):
+    """Safe structural feedback for the existing one-shot format correction."""
+
+
 class SourceEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str
@@ -109,16 +113,26 @@ def _expanded_files(
 ) -> list[FileChange]:
     full = {file.path for file in files}
     updated = {}
-    for edit in edits:
+    for index, edit in enumerate(edits):
         path = edit.path
-        if path in full or path not in source or not edit.find.strip():
-            raise GateError(
-                "Edit requires a supplied source path and a nonblank anchor, without a full replacement"
+        if path not in source:
+            raise GateError(f"edits.{index}.path is absent from supplied source. Use files for new files.")
+        if path in full:
+            raise EditFormatError(f"edits.{index}.path also appears in files. Use only edits for that path.")
+        if not edit.find.strip():
+            raise EditFormatError(
+                f"edits.{index}.find needs an exact nonblank anchor, including surrounding text."
             )
         text = updated.get(path, source[path])
         start = text.find(edit.find)
-        if start < 0 or text.find(edit.find, start + 1) >= 0:
-            raise GateError("Edit anchor must match exactly once")
+        if start < 0:
+            raise EditFormatError(
+                f"edits.{index}.find has no match. Copy exact whitespace after earlier edits."
+            )
+        if text.find(edit.find, start + 1) >= 0:
+            raise EditFormatError(
+                f"edits.{index}.find matches multiple locations. Include more surrounding text."
+            )
         updated[path] = text[:start] + edit.replace + text[start + len(edit.find) :]
         if len(updated[path]) > 60000:
             raise GateError("Edited file exceeds the file size limit")
