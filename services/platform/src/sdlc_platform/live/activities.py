@@ -567,7 +567,7 @@ def live_test_author(request: dict) -> dict:
         "test_author",
         prompts.get_prompt("test_author_create_task" if legacy else "test_author_default").instructions,
         {
-            **model_context(request["context"], candidate),
+            **model_context({**request["context"], "pin_plan_sources": False}, candidate),
             "existing_paths": sorted(candidate),
             "immutable_test_paths": sorted(p for p in candidate if is_test(p, stack_id, ws_root)),
             **(
@@ -809,7 +809,7 @@ def live_test_repair(request: dict) -> dict:
         "test_author",
         prompts.get_prompt("test_repair").instructions,
         {
-            **model_context(context, request["files"]),
+            **model_context({**context, "pin_plan_sources": False}, request["files"]),
             "failures": feedback,
             "editable_files": sorted(allowed),
             "output_schema": RepairChanges.model_json_schema(),
@@ -920,7 +920,7 @@ def live_review(request: dict) -> dict:
     kind = request["kind"]
     if kind not in {"code_review", "security_review"}:
         raise GateError("Unknown review role")
-    review_context = dict(request["context"])
+    review_context = dict(request["context"], pin_plan_sources=False)
     hints = contract_review_hints(review_context, request["files"]) if kind == "code_review" else []
     if review_context.get("retrieval_enabled"):
         review_context["base"] = {"sha": request["candidate"]}

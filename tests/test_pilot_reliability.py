@@ -151,3 +151,55 @@ def test_worker_context_block_has_distinct_type(monkeypatch):
     with pytest.raises(ApplicationError) as error:
         example({"model_config": {}})
     assert error.value.type == "StudioLocalModelBlockV1"
+
+
+def test_only_scoped_exact_targets_and_bounded_local_imports():
+    files = {
+        "web/src/app.ts": "import { f } from './util';",
+        "web/src/util.ts": "",
+        "web/src/app.test.ts": "",
+        "web/src/missing.ts": "",
+        "other/a.ts": "",
+    }
+    context = {
+        "profile": {"workspace_root": "web", "stack_adapter": "node-typescript"},
+        "files": files,
+        "plan": {"steps": ["Edit src/app.ts. Read other/a.ts, ../src/missing.ts and web/src/app.test.ts"]},
+    }
+    targets = retrieval.plan_sources(context)
+    assert targets == {"web/src/app.ts"}
+    assert list(retrieval.preferred_dependencies(files, targets)) == ["web/src/util.ts"]
+
+
+def test_manifest_measures_exact_wire_body_and_excludes_source(monkeypatch):
+    from types import SimpleNamespace
+    from sdlc_platform.live import models
+    from sdlc_platform.live.policy import LocalModelBlock
+
+    monkeypatch.setattr(
+        models,
+        "configuration",
+        lambda: dict(
+            roles={"planner": {"provider": "openai", "model": "example"}},
+            max_context_bytes=180000,
+            max_output_tokens=20,
+            prompt_version="test",
+        ),
+    )
+    monkeypatch.setattr(models, "credential", lambda *args, **kwargs: "test")
+    messages = []
+
+    def generate(req, key):
+        messages.append(req.user)
+        return SimpleNamespace(model=req.model, data={}, usage={}, response_id="fake")
+
+    monkeypatch.setitem(models.PROVIDERS, "openai", SimpleNamespace(generate=generate))
+    ctx = {"source": {"app.py": "✓" * 54000}, "retrieval": {"plan_paths": ["app.py"]}}
+    _, record = models.Model().complete("planner", "plan", ctx)
+    manifest = record["context_manifest"]
+    assert manifest["bytes"] == len(messages[0].encode()) and manifest["near_limit"] == ["app.py"]
+    assert "✓" not in str(manifest)
+    ctx["retrieval"]["plan_paths"] = ["lost.py"]
+    with pytest.raises(LocalModelBlock):
+        models.Model().complete("planner", "plan", ctx)
+    assert len(messages) == 1

@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 
 from .domain import digest
 from .live.policy import GateError, safe_path
-from .stacks import all_indexable_suffixes, extract_lexical_symbols
+from .stacks import SOURCE_SUFFIXES, adapter, is_test, all_indexable_suffixes, extract_lexical_symbols
 from .storage import connection
 
 DIMENSIONS = 128
@@ -168,6 +168,34 @@ def search(repository, sha, files, query, *, path=None, symbol=None, limit=12):
 MAX_CONTEXT_CHARS = 220_000
 
 
+def plan_sources(context):
+    """Only existing application paths can be pinned. Never open a path from plan text."""
+    steps = (context.get("plan") or {}).get("steps", [])
+    profile = context.get("profile", {})
+    stack = adapter(profile)
+    root = profile.get("workspace_root", "")
+    names = set(re.findall(r"(?<![\w./\\-])(?:[\w.-]+/)*[\w.-]+\.[\w]+(?![\w/\\-])", " ".join(steps)))
+    return {
+        path
+        for path in context["files"]
+        if safe_path(path)
+        and (not root or path.startswith(root + "/"))
+        and (path in names or (root and path[len(root) + 1 :] in names))
+        and PurePosixPath(path).suffix in SOURCE_SUFFIXES[stack]
+        and not is_test(path, stack, root)
+    }
+
+
+def preferred_dependencies(files, targets):
+    """Advisory sibling imports only. Resolve in the checked tree without filesystem access."""
+    for path in sorted(targets):
+        for name in re.findall(r"""(?:^\s*from\s+\.|\bfrom\s*["']\./)(\w+)""", files[path], re.M):
+            for ext in (".py", ".ts", ".js"):
+                dependency = str(PurePosixPath(path).with_name(name + ext))
+                if dependency in files:
+                    yield dependency
+
+
 def context_source(context, files=None):
     """Retrieve baseline context; always include every changed file, explicitly uncommitted."""
     baseline = context["files"]
@@ -180,8 +208,10 @@ def context_source(context, files=None):
     index(repository, sha, baseline)
     hits = search(repository, sha, baseline, context["requirement"] + " " + " ".join(context["criteria"]))
     required = {p for p in current if current[p] != baseline.get(p)}
+    targets = plan_sources(context) if context.get("pin_plan_sources", True) else set()
     mandatory = (
-        required
+        targets
+        | required
         | set(context.get("retrieval_required_paths", []))
         | {p for p in current if p in {"pyproject.toml", "Dockerfile", "compose.yaml"}}
     ) - {"uv.lock"}
@@ -190,8 +220,9 @@ def context_source(context, files=None):
     if used > MAX_CONTEXT_CHARS:
         raise GateError("Required context exceeds review budget; split the ticket into smaller changes")
     optional = []
-    for hit in hits:
-        path = hit["path"]
+    # Prefer up to four direct imports. They may be trimmed ahead of required files.
+    dependencies = list(dict.fromkeys(preferred_dependencies(current, targets)))[:4]
+    for path in dependencies + [hit["path"] for hit in hits]:
         if path in source or path == "uv.lock" or path not in current:
             continue
         size = len(current[path])
@@ -205,6 +236,7 @@ def context_source(context, files=None):
         "commit_sha": sha,
         "matches": hits,
         "_optional_paths": optional,
+        "plan_paths": sorted(targets),
         "catalog": sorted(current),
         "workspace_digest": digest(current),
         "uncommitted_paths": sorted(required),
