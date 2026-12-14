@@ -321,6 +321,31 @@ def test_epic_ai_uses_repository_context_and_schema_without_live_calls(monkeypat
     assert result["generation_evidence"]["usage"]["total_tokens"] == 42
     assert not backlog.listing()["items"]
 
+    def invalid(*args):
+        return {
+            "tickets": [{"key": "T1", "private_field_value": "secret_input", "draft": {"title": "hello"}}]
+        }, {
+            "provider": "openai",
+            "model": "gpt-5.4",
+            "usage": {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+        }
+
+    monkeypatch.setattr(worker.Model, "complete", invalid)
+    store.generate(e["id"], result["revision"], "bad", "Clarify", True)
+    worker.process(backlog.claim())
+    rejected = store.listing("o/r")[0]
+    assert "schema validation" in rejected["last_error"]
+    assert "private_field_value" not in str(rejected) and "secret_input" not in str(rejected)
+    assert rejected["proposal"] == result["proposal"]
+    assert rejected["rejected_plans"][0]["tokens"] == 120
+    assert rejected["rejected_plans"][0]["estimated_usd"][0] > 0
+    assert backlog.claim() is None
+    monkeypatch.setattr(worker.Model, "complete", complete)
+    store.generate(e["id"], rejected["revision"], "valid", "Clarify", True)
+    worker.process(backlog.claim())
+    recovered = store.listing("o/r")[0]
+    assert "last_error" not in recovered and recovered["rejected_plans"] == rejected["rejected_plans"]
+
 
 def test_epic_routes_require_session_and_csrf(monkeypatch):
     from fastapi.testclient import TestClient

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Epic planning retains reported token counts and estimated cost ranges for rejected responses across clarification rounds. Validation feedback shows error categories without rejected field names or values.
+
 - Implementation and repair keep in-scope source paths named by the plan. Model usage now shows the full files included, optional files trimmed and request size.
 - Repair feedback references each verification report once. The controller stops when more than 40 findings require review and rejects unchanged repairs.
 - Runtime plans require a real source diff. Test-only output can use the existing bounded correction when budget permits.

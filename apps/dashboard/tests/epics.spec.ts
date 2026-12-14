@@ -192,7 +192,7 @@ test('1-click partial failure keeps epic selected and failed AI jobs surface err
   const body=post?r.request().postDataJSON():null;
   if(path==='/v1/epics'&&!post){
    if(nextPollFailed&&epics.length===1){
-    epics=[{...epics[0],revision:3,state:'draft',generated:true,operation:{id:'j-fail',status:'failed',message:'Model timeout'},last_error:'Model timeout'}];
+    epics=[{...epics[0],revision:3,state:'draft',generated:true,operation:{id:'j-fail',status:'failed',message:'Model timeout'},last_error:'Model timeout',rejected_plans:[{job_id:'prior',tokens:456,estimated_usd:[0.01,0.02]}]}];
    }
    return r.fulfill({json:{epics,queue:[],plan_approval_mode:'manual'}});
   }
@@ -230,6 +230,7 @@ test('1-click partial failure keeps epic selected and failed AI jobs surface err
  nextPollFailed=true;
  await page.getByRole('button',{name:'Refresh epics',exact:true}).click();
  await expect(page.getByRole('alert')).toContainText('Model timeout');
+ await expect(page.getByText(/Rejected planning response/)).toContainText('456 tokens');
  await expect(page.getByText('Latest AI proposal loaded.')).toHaveCount(0);
 });
 test('execution queue highlights completed backlog and pending epics',async({page})=>{
