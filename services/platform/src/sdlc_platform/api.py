@@ -345,6 +345,13 @@ async def live_status():
             if value.get("disk_status") == "blocked":
                 reason = f"{value['reason']} {reason}"
             value.update(ready=False, reason=reason)
+    from .live.ledger import status as spend_status
+
+    value["spending"] = await asyncio.to_thread(spend_status)
+    if value["spending"]["status"] == "blocked":
+        value.update(
+            ready=False, reason="Cumulative spending is blocked. Review System Health before retrying."
+        )
     return value
 
 

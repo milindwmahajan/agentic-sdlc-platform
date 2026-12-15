@@ -47,7 +47,9 @@ def repair_setup(monkeypatch):
     return request, output
 
 
-@pytest.mark.parametrize("path", ["tests/test_health.py", "tests/test_acceptance.py", "pyproject.toml"])
+@pytest.mark.parametrize(
+    "path", ["tests/test_health.py", "tests/test_acceptance.py", "tests/test_unowned.py", "pyproject.toml"]
+)
 def test_repair_cannot_change_protected_files(repair_setup, path):
     request, output = repair_setup
     output["files"][0]["path"] = path

@@ -164,6 +164,11 @@ def draft_with_ai(job):
     repo_tree, repo_context = build_planning_context(files, repo_profile)
     context = {
         "_model_config": config,
+        "_billing_scope": {
+            "job": "backlog/" + str(job["id"]) if job.get("id") else None,
+            "repository": p["repository"],
+            "epic": p.get("epic_id"),
+        },
         "idea": p.get("goal") if epic else p["idea"],
         "prior_proposal": p.get("proposal"),
         "existing_backlog": [

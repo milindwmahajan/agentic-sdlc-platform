@@ -18,7 +18,7 @@ from urllib.parse import quote
 import httpx
 
 from ..credential_signatures import contains_credential
-from . import diagnostics, tracing
+from . import diagnostics, ledger, tracing
 from .policy import GateError, LocalModelBlock, profile
 from .url_policy import assert_safe_resolved_host, endpoint_transport_options, pin_endpoint_requests
 
@@ -648,7 +648,7 @@ def _compact_baseline(body: dict) -> dict:
 
 def model_payload(context: dict, limit: int) -> str:
     """Fit ranked retrieval to the byte limit on the actual serialized user message."""
-    body = {k: v for k, v in context.items() if k != "_model_config"}
+    body = {k: v for k, v in context.items() if k not in ("_model_config", "_billing_scope")}
     retrieval = body.get("retrieval")
     optional = None
     if isinstance(retrieval, dict) and "_optional_paths" in retrieval:
@@ -793,26 +793,28 @@ class Model:
             ) as span:
                 rejection = None
                 try:
-                    result = PROVIDERS[selected["provider"]].generate(
-                        ModelRequest(
-                            selected["model"],
-                            system,
-                            payload,
-                            config["max_output_tokens"],
-                            selected.get("reasoning_effort"),
-                            selected.get("base_url"),
-                            context.get("output_schema")
-                            if isinstance(context.get("output_schema"), dict)
-                            else None,
-                        ),
-                        key,
+                    request = ModelRequest(
+                        selected["model"],
+                        system,
+                        payload,
+                        config["max_output_tokens"],
+                        selected.get("reasoning_effort"),
+                        selected.get("base_url"),
+                        context.get("output_schema")
+                        if isinstance(context.get("output_schema"), dict)
+                        else None,
                     )
+                    provider = selected["provider"]
+                    adapter = PROVIDERS[provider]
+                    op = ledger.reserve(provider, request, role, context.get("_billing_scope", {}))
+                    result = adapter.generate(request, key)
                 except InvalidProviderOutput as exc:
                     rejection = exc
                     # Empty data fails Review validation and records inconclusive evidence.
                     result = exc.result
                     span.set_error(str(exc))
                     diagnostics.emit("model_response_rejected", role=role, reason=str(exc))
+                ledger.settle(op, provider, request.model, result)
                 span.record_response(result.data, result.usage, result.response_id, result.model)
             diagnostics.emit("model_completed", role=role, duration_ms=diagnostics.elapsed(started))
             record = {

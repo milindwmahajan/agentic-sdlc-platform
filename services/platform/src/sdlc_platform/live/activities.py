@@ -252,6 +252,10 @@ def model_context(context: dict, files: dict | None = None):
     payload = {
         "retrieval": retrieval,
         "_model_config": context["model_config"],
+        "_billing_scope": {
+            "repository": context.get("profile", {}).get("repository"),
+            "item": (context.get("external_ticket") or {}).get("backlog_item_id"),
+        },
         "requirement": context["requirement"],
         "criteria": context["criteria"],
         "source": source,
@@ -781,13 +785,10 @@ def live_repair(request: dict) -> dict:
             previous = set(re.findall(suppressions, request["files"].get(change.path, "")))
             if set(re.findall(suppressions, change.content)) - previous:
                 raise GateError("Repair cannot add lint or type-check suppressions")
-            if (
-                is_test(
-                    change.path, adapter(context["profile"]), context["profile"].get("workspace_root", "")
+            if is_test(change.path, stack_id, root) and change.path not in developer_tests:
+                raise GateError(
+                    "Repair can edit only developer-owned tests. Baseline and independent tests are protected."
                 )
-                and change.path in protected
-            ):
-                raise GateError("Repair cannot modify baseline or independent tests")
         # Validate paths and protected source/config boundaries against the original baseline,
         # then overlay only validated replacements on the complete current candidate.
         apply_changes(context["files"], changes, "implementer")
