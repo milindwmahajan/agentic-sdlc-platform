@@ -292,7 +292,7 @@ function App() {
     finally {setBusy(false);}
   }
   const [issueNumber, setIssueNumber] = useState("");
-  const [liveStatus, setLiveStatus] = useState<{ready:boolean;reason:string;freeGiB?:number;checkedAt?:string;diskStatus?:string;executionLimit?:number;runBudgetCents?:number;planApprovalMode?:PlanApprovalMode}>({
+  const [liveStatus, setLiveStatus] = useState<{ready:boolean;reason:string;freeGiB?:number;checkedAt?:string;diskStatus?:string;executionLimit?:number;runBudgetCents?:number;spending?:{status:string;remaining?:number;held?:number};planApprovalMode?:PlanApprovalMode}>({
     ready: false, reason: "Checking live runner configuration…",
   });
   const usesRepositoryApproval = Boolean(issueNumber) || planApprovalMode === "repository_default";
@@ -362,6 +362,7 @@ function App() {
             .map(n=>n/2**30).sort((a,b)=>a-b)[0],
           executionLimit: live.execution_limit,
           runBudgetCents: live.run_budget_cents,
+          spending: live.spending,
           reason: live.reason || (live.ready ? "Live runner configured" : "Live execution is not configured"),
           planApprovalMode: live.plan_approval_mode === "auto_when_clear" || live.plan_approval_mode === "manual"
             ? live.plan_approval_mode : undefined,
@@ -638,6 +639,8 @@ function App() {
         {["runs","epics","health"].includes(workspace) && liveStatus.checkedAt && <p className="helper" aria-label="Paid work readiness">
           {online && liveStatus.ready && liveStatus.diskStatus!=="blocked" ? "Runner configured" : "Paid work unavailable"}
           {" · "}{liveStatus.freeGiB===undefined?"Free space unknown":Math.floor(liveStatus.freeGiB*100)/100+" GiB free"} · 2 GiB minimum · Status read {liveStatus.checkedAt}
+          {online && liveStatus.spending?.status==="off" && " · No shared spending limit"}
+          {online && liveStatus.spending?.remaining!==undefined && ` · Studio budget $${(Math.floor(liveStatus.spending.remaining/10000)/100).toFixed(2)} available · $${(Math.ceil((liveStatus.spending.held||0)/10000)/100).toFixed(2)} reserved`}
           {!online?" · Offline, status may be stale":!liveStatus.ready && workspace==="epics" && liveStatus.diskStatus!=="blocked"?" · "+liveStatus.reason:""}
         </p>}
         {showGuide && (
