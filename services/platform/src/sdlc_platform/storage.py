@@ -80,7 +80,7 @@ def migrate():
         from .live.ledger import migrate as migrate_spend
 
         migrate_spend(conn)
-        conn.execute("INSERT INTO schema_versions VALUES (17) ON CONFLICT DO NOTHING")
+        conn.execute("INSERT INTO schema_versions VALUES (20) ON CONFLICT DO NOTHING")
         conn.execute("""CREATE TABLE IF NOT EXISTS model_endpoints (
             id text PRIMARY KEY,
             display_name text NOT NULL,

@@ -33,6 +33,7 @@ def capped(monkeypatch):
     monkeypatch.setattr(ledger, "datetime", Mock(now=lambda tz: datetime(2026, 12, 15, tzinfo=tz)))
     migrate()
     with connection() as db:
+        assert db.execute("SELECT 1 FROM schema_versions WHERE version=20").fetchone()
         db.execute("TRUNCATE model_spend")
     return ModelRequest("gpt-5.4-2026-03-05", "test", "example", 100)
 
