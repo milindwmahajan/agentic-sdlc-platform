@@ -29,9 +29,20 @@ RATES = {
 }
 
 
+RATE_VERSION = "2026-12-11"
+# Explicit direct-provider snapshots only. Never rewrite the provider request.
+SNAPSHOTS = {("openai", "gpt-5.4-2026-03-05"): "gpt-5.4"}
+
+
+def price_id(provider, model):
+    return SNAPSHOTS.get((provider, model), model)
+
+
 def estimate_call(record, *, unknown_write_tier=None):
     provider = record.get("provider")
-    model = re.sub(r"-(?:\d{4}-\d{2}-\d{2}|\d{8})$", "", record.get("model") or "")
+    # Preserve estimates on older records. Only explicit aliases authorize new spending.
+    model = price_id(provider, record.get("model") or "")
+    model = re.sub(r"-(?:\d{4}-\d{2}-\d{2}|\d{8})$", "", model)
     rates = RATES.get(provider, {}).get(model)
     if not rates:
         return None

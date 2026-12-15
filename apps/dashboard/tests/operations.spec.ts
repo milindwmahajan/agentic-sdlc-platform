@@ -4,11 +4,17 @@ for(const width of [1280,390]){
   await page.setViewportSize({width,height:900});
   await page.route('**/v1/**',async route=>{
    const path=new URL(route.request().url()).pathname;
-   const data=path.endsWith('/operations')?{api:{status:'ok'},database:{status:'ok',pgvector:'0.8.0',schema_version:10},temporal:{status:'unavailable'},live_worker:{status:'unhealthy'},ticket_watcher:{status:'ok'},sandbox:{status:'unknown'},disk:{status:'warning',free_bytes:3*1024**3,total_bytes:100*1024**3},host_disk:{status:'blocked',free_bytes:1.8*1024**3,total_bytes:228*1024**3},disk_scope:'Docker runtime filesystem; physical host capacity is checked by scripts/doctor.py'}:path.endsWith('/health')?{status:'ok'}:path.endsWith('/status')?{ready:false}:[];
+   const data=path.endsWith('/operations')?{spending:{status:'blocked',limits:{studio:20000000,repository:12000000,epic:9000000},remaining:0,held:1000000,settled:19000000,pending:1,rate_version:'2026-12-11'},api:{status:'ok'},database:{status:'ok',pgvector:'0.8.0',schema_version:10},temporal:{status:'unavailable'},live_worker:{status:'unhealthy'},ticket_watcher:{status:'ok'},sandbox:{status:'unknown'},disk:{status:'warning',free_bytes:3*1024**3,total_bytes:100*1024**3},host_disk:{status:'blocked',free_bytes:1.8*1024**3,total_bytes:228*1024**3},disk_scope:'Docker runtime filesystem; physical host capacity is checked by scripts/doctor.py'}:path.endsWith('/health')?{status:'ok'}:path.endsWith('/status')?{ready:false}:[];
    await route.fulfill({json:data});
   });
   await page.goto('/');await page.getByRole('button',{name:'System health',exact:true}).click();
   const panel=page.getByRole('region',{name:'System Health & Operations'});
+  const spend=panel.getByRole('region',{name:'Studio spending'});
+  await expect(spend).toContainText('$0.00 available');
+  await expect(spend).toContainText('$1.00 reserved');
+  await expect(spend).toContainText('Each epic has a $9.00 limit');
+  await expect(spend).toContainText('Paid work is blocked');
+  await expect(spend).toContainText('before retrying');
   await expect(panel).toContainText('Plan Approval: Human Required');
   await expect(panel).toContainText('Merge Policy: Manual');
   await expect(panel.locator('code')).not.toBeVisible();

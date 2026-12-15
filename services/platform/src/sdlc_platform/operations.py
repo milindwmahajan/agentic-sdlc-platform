@@ -5,6 +5,7 @@ import os
 import shutil
 from datetime import UTC, datetime
 
+from .live import ledger
 from .live.policy import GateError
 from .repositories.context import current
 from .storage import connection, runner_health
@@ -73,6 +74,7 @@ async def health(temporal):
         ("live_worker", runner_health),
         ("ticket_watcher", watcher),
         ("disk", disk),
+        ("spending", ledger.status),
     ]:
         try:
             value = await asyncio.wait_for(asyncio.to_thread(check), 8)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Configure [shared spending limits](docs/shared-spending.md) for Studio, projects and epics. System health shows estimated spend, reservations and funds available.
+- The registered GPT-5.4 planner snapshot uses the same reference price during run admission and analytics.
+- Developer repairs receive explicit test ownership and actionable feedback when no edit is returned.
+
 - Implementation and repair retain existing Markdown files explicitly named in the plan when repository policy permits editing them.
 
 - Epic planning retains reported token counts and estimated cost ranges for rejected responses across clarification rounds. Validation feedback shows error categories without rejected field names or values.

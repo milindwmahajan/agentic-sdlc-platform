@@ -8,6 +8,9 @@ services:
         required: false
     environment:
       SDLC_MODE: hybrid
+      SDLC_BUDGET_CENTS: "${SDLC_BUDGET_CENTS:-}"
+      SDLC_PROJECT_BUDGET_CENTS: "${SDLC_PROJECT_BUDGET_CENTS:-}"
+      SDLC_EPIC_BUDGET_CENTS: "${SDLC_EPIC_BUDGET_CENTS:-}"
       SDLC_REPOSITORY_REGISTRY: "1"
       TICKET_REPOSITORY: ${TICKET_REPOSITORY:-example/task-tracker-pilot}
   live-worker:
@@ -24,6 +27,9 @@ services:
       DATABASE_URL: postgresql://sdlc_app:local-simulation-only@postgres:5432/sdlc
       TEMPORAL_ADDRESS: temporal:7233
       HEALTH_TASK_QUEUE: sdlc-live
+      SDLC_BUDGET_CENTS: "${SDLC_BUDGET_CENTS:-}"
+      SDLC_PROJECT_BUDGET_CENTS: "${SDLC_PROJECT_BUDGET_CENTS:-}"
+      SDLC_EPIC_BUDGET_CENTS: "${SDLC_EPIC_BUDGET_CENTS:-}"
       SDLC_HOST_DISK_PROBE: /host-disk
       SDLC_REPOSITORY_REGISTRY: "1"
       SDLC_PROVIDERS_ENV_FILE: /run/sdlc-providers/providers.env

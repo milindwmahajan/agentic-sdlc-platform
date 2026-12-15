@@ -12,7 +12,9 @@ MODEL = "text-embedding-3-small"
 
 
 def cached_vectors(texts):
-    if os.environ.get("SDLC_PAID_EMBEDDINGS") != "1":
+    from .live.ledger import limits
+
+    if os.environ.get("SDLC_PAID_EMBEDDINGS") != "1" or limits():
         return None
     key = os.environ.get("LIVE_OPENAI_API_KEY")
     if not key and os.environ.get("LIVE_MODEL_PROVIDER", "openai") == "openai":

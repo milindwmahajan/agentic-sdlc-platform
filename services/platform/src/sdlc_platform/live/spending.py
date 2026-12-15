@@ -2,7 +2,7 @@
 
 from decimal import ROUND_CEILING, Decimal
 
-from ..analytics_pricing import RATES
+from ..analytics_pricing import RATES, price_id
 from .policy import GateError
 
 # Budget for instructions, schema and message framing in addition to the serialized context.
@@ -17,7 +17,7 @@ def reservation(profile, config):
     outputs = config["max_output_tokens"]
     costs = []
     for choice in config["roles"].values():
-        rates = RATES.get(choice["provider"], {}).get(choice["model"])
+        rates = RATES.get(choice["provider"], {}).get(price_id(choice["provider"], choice["model"]))
         if not rates:
             raise GateError("Run budget requires a priced model for every agent. No inference started.")
         base, output, _ = (Decimal(str(value)) for value in rates)

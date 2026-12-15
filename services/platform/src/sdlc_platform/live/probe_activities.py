@@ -48,7 +48,10 @@ def live_probe_model_json(request: dict) -> dict:
     try:
         key = credential(provider, slot=endpoint_id, auth_required=auth_required)
         from ..operations import require_disk
+        from .ledger import limits
 
+        if limits():
+            raise GateError("Paid probes are disabled with cumulative budgets. Use the access check.")
         require_disk()
         result = adapter.generate(
             ModelRequest(
