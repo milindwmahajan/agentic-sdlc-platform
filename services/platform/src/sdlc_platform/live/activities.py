@@ -745,6 +745,12 @@ def live_repair(request: dict) -> dict:
     with GitHub() as gh:
         gh.fresh(context)
     feedback = repair_feedback(request["failures"], request["files"])
+    protected = set(context["files"]) | set(request["protected_tests"])
+    stack_id = adapter(context["profile"])
+    root = context["profile"].get("workspace_root", "")
+    developer_tests = sorted(
+        path for path in request["files"] if path not in protected and is_test(path, stack_id, root)
+    )
     stack_spec = get_adapter(adapter(context["profile"]))
     repair_instruction = prompts.get_prompt(stack_spec.repair_prompt_key).instructions
     if stack_spec.append_guidance_to_repair:
@@ -754,6 +760,7 @@ def live_repair(request: dict) -> dict:
         "failures": feedback,
         "verification_reports": request["failures"],
         "protected_tests": sorted(request["protected_tests"]),
+        "developer_test_paths": developer_tests,
         "output_schema": RepairProposal.model_json_schema(),
     }
     value, usage = _activity_completion("implementer", repair_instruction, payload)
@@ -769,7 +776,6 @@ def live_repair(request: dict) -> dict:
                 )
             )
         validate_repair(changes, len(feedback))
-        protected = set(context["files"]) | set(request["protected_tests"])
         for change in changes.files:
             suppressions = stack_spec.suppression_pattern
             previous = set(re.findall(suppressions, request["files"].get(change.path, "")))
@@ -797,6 +803,18 @@ def live_repair(request: dict) -> dict:
         }
     except (ValidationError, GateError) as exc:
         diagnostics.failure(exc)
+        if isinstance(value, dict) and value.get("files") == [] and not value.get("edits"):
+            target = next((item for item in feedback if item.get("path") in developer_tests), {})
+            location = (
+                f" Check developer test {target['path']} at line {target.get('line', 'unknown')}."
+                if target
+                else ""
+            )
+            return {
+                "stop_code": "repair_rejected",
+                "error": "Repair returned no edit." + location + " Inspect the failure before retrying.",
+                "usage": usage,
+            }
         return {
             "stop_code": "repair_rejected",
             "error": f"Repair rejected: {exc}"

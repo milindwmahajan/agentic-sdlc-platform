@@ -345,3 +345,24 @@ def test_unchanged_repair_is_rejected_and_accounted(repair_setup):
     output["files"][0]["content"] = "bad"
     result = activities.live_repair.__wrapped__(request)
     assert "no change" in result["error"] and result["usage"]["role"] == "implementer"
+
+
+def test_developer_can_repair_own_acceptance_named_fixture(repair_setup, monkeypatch):
+    request, output = repair_setup
+    path = "tests/test_acceptance_lookup.py"
+    broken = "@pytest.fixture\n def client():\n    yield app\n"
+    request["files"][path] = broken
+    request["failures"] = [{"path": path, "code": "invalid-syntax", "line": 2}]
+    output["files"] = [{"path": path, "content": broken.replace(" def", "def")}]
+
+    def complete(role, instructions, payload):
+        assert sorted(payload["developer_test_paths"]) == [path, "tests/test_unit.py"]
+        assert payload["protected_tests"] == ["tests/test_acceptance.py"]
+        return output, {"role": role}
+
+    monkeypatch.setattr(activities, "_activity_completion", complete)
+    result = activities.live_repair.__wrapped__(request)
+    assert result["files"][path] == output["files"][0]["content"]
+    output["files"] = []
+    result = activities.live_repair.__wrapped__(request)
+    assert "no edit" in result["error"].lower() and path in result["error"]
